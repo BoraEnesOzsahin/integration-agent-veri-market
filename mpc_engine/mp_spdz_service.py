@@ -75,12 +75,19 @@ def job_data_dir(job_id):
     return data
 
 def purge_stale_jobs(max_age_seconds=3600):
-    """Yarım kalan işlerin anahtar ve girdilerini diskte bırakma."""
-    if not os.path.isdir(JOBS_DIR):
+    """Yarım kalan işlerin anahtar ve girdilerini diskte bırakma.
+    Eşzamanlı işler kendi klasörlerini bu tarama sırasında silebilir: kaybolan klasör atlanır, başka işi bozmaz."""
+    try:
+        names = os.listdir(JOBS_DIR)
+    except FileNotFoundError:
         return
-    for name in os.listdir(JOBS_DIR):
+    for name in names:
         path = os.path.join(JOBS_DIR, name)
-        if time.time() - os.path.getmtime(path) > max_age_seconds:
+        try:
+            stale = time.time() - os.path.getmtime(path) > max_age_seconds
+        except FileNotFoundError:
+            continue
+        if stale:
             shutil.rmtree(path, ignore_errors=True)
 
 def prepare_job_cert(data, pid):
@@ -403,6 +410,9 @@ class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("Bu iş için party-prepare çağrılmamış")
         except (KeyError, ValueError) as e:
             return self._json(400, {"success": False, "error": "Geçersiz istek: %s" % e})
+        except Exception as e:
+            # Yanıtsız kapanan bağlantı koordinatörde nedeni belirsiz bir hataya dönüşürdü
+            return self._json(500, {"success": False, "error": str(e)})
         try:
             out = run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator, mask, q, hosts, certs, base_port,
                                    salts, commitments)
