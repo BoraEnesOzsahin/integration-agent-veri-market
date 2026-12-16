@@ -175,7 +175,10 @@ public class IntegrationAgentController {
             /** Tüketicinin tarayıcısında üretilen nonce: koşul kanıtı buna bağlanır, koordinatör değiştirirse tüketici fark eder. */
             String proofNonce,
             /** Bu veri setinde yayınlanmış taahhüt. Yalnızca eskimiş yayını erken bildirmek içindir; doğrulama tarayıcıdadır. */
-            String publishedCommitment
+            String publishedCommitment,
+            /** Query-to-Crypto planındaki karşılaştırma değeri ve sorgu anlamı sürümü: kurum kendi hesabıyla karşılaştırır. */
+            String compareValue,
+            String semanticsVersion
     ) {}
 
     /** Koşul kanıtı tüketici anahtarına şifrelidir: kanıtlanan koşul cevabı ele verdiği için koordinatör okuyamaz. */
@@ -217,7 +220,10 @@ public class IntegrationAgentController {
             /** VALUE: sonuç açılır. THRESHOLD: yalnızca evet/hayır açılır. */
             @JsonProperty("outputMode") String outputMode,
             @JsonProperty("comparator") String comparator,
-            @JsonProperty("thresholdValue") String thresholdValue
+            @JsonProperty("thresholdValue") String thresholdValue,
+            /** Query-to-Crypto planındaki karşılaştırma değeri ve sorgu anlamı sürümü: kurum kendi hesabıyla karşılaştırır. */
+            @JsonProperty("compareValue") String compareValue,
+            @JsonProperty("semanticsVersion") String semanticsVersion
     ) {}
 
     public record AgentEnginePrepareRequest(

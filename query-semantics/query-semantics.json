@@ -1,0 +1,684 @@
+{
+  "version": "qs1",
+  "description": "Query semantics shared by Query-to-Crypto, the coordinator, the agent, the MP-SPDZ engine and the consumer's browser. Every implementation keeps its own code and must reproduce these vectors exactly. Change the version whenever a rule changes; institutions sign it.",
+  "constants": {
+    "fixedScaleBits": 24,
+    "ratioUndefinedValue": "4611686018427387904",
+    "thresholdUndefinedResult": 2,
+    "ratioThresholdScale": 10000,
+    "inputBounds": {
+      "SUM": "4611686018427387904",
+      "PRODUCT": "1099511627776",
+      "RATIO": "8589934592"
+    },
+    "maxProductParties": 5,
+    "commitmentOffset": "9223372036854775808",
+    "outputModulus": {
+      "semi2k": "340282366920938463463374607431768211456",
+      "malicious-shamir": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
+    },
+    "ratioValueTolerance": 1
+  },
+  "rules": {
+    "compareValue": "RATIO: threshold value x 10^4, exact (at most 4 decimals). SUM and PRODUCT: the threshold value itself.",
+    "ratioThreshold": "Exact: SUM(a)/SUM(b) compared with the threshold as rationals, i.e. (SUM(a) x 10^4 - compareValue x SUM(b)) x sign(SUM(b)) against 0. SUM(b) = 0 gives thresholdUndefinedResult.",
+    "ratioValue": "SUM(a) x 2^24 / SUM(b) truncated toward zero; MPC may differ by ratioValueTolerance. SUM(b) = 0 gives ratioUndefinedValue. Shown rounded to 4 decimals.",
+    "protocol": "1 institution: LOCAL_SINGLE_NODE. 2: MPC_SEMI2K (reconstruction threshold 2, no input check). 3 or more: MPC_SHAMIR (reconstruction threshold floor((n-1)/2)+1, input check against published commitments)."
+  },
+  "parties": [
+    {
+      "parties": 1,
+      "protocol": "LOCAL_SINGLE_NODE",
+      "engineProtocol": "",
+      "reconstructionThreshold": 1,
+      "inputCheck": false
+    },
+    {
+      "parties": 2,
+      "protocol": "MPC_SEMI2K",
+      "engineProtocol": "semi2k",
+      "reconstructionThreshold": 2,
+      "inputCheck": false
+    },
+    {
+      "parties": 3,
+      "protocol": "MPC_SHAMIR",
+      "engineProtocol": "malicious-shamir",
+      "reconstructionThreshold": 2,
+      "inputCheck": true
+    },
+    {
+      "parties": 4,
+      "protocol": "MPC_SHAMIR",
+      "engineProtocol": "malicious-shamir",
+      "reconstructionThreshold": 2,
+      "inputCheck": true
+    },
+    {
+      "parties": 5,
+      "protocol": "MPC_SHAMIR",
+      "engineProtocol": "malicious-shamir",
+      "reconstructionThreshold": 3,
+      "inputCheck": true
+    },
+    {
+      "parties": 6,
+      "protocol": "MPC_SHAMIR",
+      "engineProtocol": "malicious-shamir",
+      "reconstructionThreshold": 3,
+      "inputCheck": true
+    },
+    {
+      "parties": 7,
+      "protocol": "MPC_SHAMIR",
+      "engineProtocol": "malicious-shamir",
+      "reconstructionThreshold": 4,
+      "inputCheck": true
+    }
+  ],
+  "columns": [
+    {
+      "operation": "SUM",
+      "targetMetric": "kar",
+      "denominatorMetric": "",
+      "columns": [
+        "kar"
+      ]
+    },
+    {
+      "operation": "PRODUCT",
+      "targetMetric": "kar",
+      "denominatorMetric": "",
+      "columns": [
+        "kar"
+      ]
+    },
+    {
+      "operation": "RATIO",
+      "targetMetric": "kar",
+      "denominatorMetric": "gelir",
+      "columns": [
+        "kar",
+        "gelir"
+      ]
+    }
+  ],
+  "thresholdValues": [
+    {
+      "operation": "RATIO",
+      "value": "0.1",
+      "valid": true,
+      "compareValue": "1000"
+    },
+    {
+      "operation": "RATIO",
+      "value": "0.3333",
+      "valid": true,
+      "compareValue": "3333"
+    },
+    {
+      "operation": "RATIO",
+      "value": "-1.5",
+      "valid": true,
+      "compareValue": "-15000"
+    },
+    {
+      "operation": "RATIO",
+      "value": "99999999999.9999",
+      "valid": true,
+      "compareValue": "999999999999999"
+    },
+    {
+      "operation": "RATIO",
+      "value": "0",
+      "valid": true,
+      "compareValue": "0"
+    },
+    {
+      "operation": "RATIO",
+      "value": "-0.0",
+      "valid": true,
+      "compareValue": "0"
+    },
+    {
+      "operation": "RATIO",
+      "value": "007.25",
+      "valid": true,
+      "compareValue": "72500"
+    },
+    {
+      "operation": "RATIO",
+      "value": "8589934591",
+      "valid": true,
+      "compareValue": "85899345910000"
+    },
+    {
+      "operation": "RATIO",
+      "value": "0.33333",
+      "valid": false
+    },
+    {
+      "operation": "RATIO",
+      "value": "100000000000",
+      "valid": false
+    },
+    {
+      "operation": "RATIO",
+      "value": ".5",
+      "valid": false
+    },
+    {
+      "operation": "RATIO",
+      "value": "1.",
+      "valid": false
+    },
+    {
+      "operation": "RATIO",
+      "value": "1e3",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "value": "1000000",
+      "valid": true,
+      "compareValue": "1000000"
+    },
+    {
+      "operation": "SUM",
+      "value": "-5",
+      "valid": true,
+      "compareValue": "-5"
+    },
+    {
+      "operation": "SUM",
+      "value": "999999999999999999",
+      "valid": true,
+      "compareValue": "999999999999999999"
+    },
+    {
+      "operation": "SUM",
+      "value": "-999999999999999999",
+      "valid": true,
+      "compareValue": "-999999999999999999"
+    },
+    {
+      "operation": "SUM",
+      "value": "007",
+      "valid": true,
+      "compareValue": "7"
+    },
+    {
+      "operation": "SUM",
+      "value": "1.5",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "value": "1000000000000000000",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "value": "+5",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "value": "",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "value": "42",
+      "valid": true,
+      "compareValue": "42"
+    },
+    {
+      "operation": "PRODUCT",
+      "value": "0.5",
+      "valid": false
+    }
+  ],
+  "results": [
+    {
+      "operation": "SUM",
+      "outputMode": "VALUE",
+      "values": [
+        "3",
+        "4",
+        "5"
+      ],
+      "result": "12"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "VALUE",
+      "values": [
+        "-7",
+        "2"
+      ],
+      "result": "-5"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "VALUE",
+      "values": [
+        "4611686018427387903"
+      ],
+      "result": "4611686018427387903"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "3",
+        "4",
+        "5"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "12",
+      "compareValue": "12",
+      "result": "1"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "3",
+        "4",
+        "5"
+      ],
+      "comparator": ">",
+      "thresholdValue": "12",
+      "compareValue": "12",
+      "result": "0"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "3",
+        "-4",
+        "5"
+      ],
+      "comparator": ">",
+      "thresholdValue": "-1",
+      "compareValue": "-1",
+      "result": "1"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "4611686018427387903",
+        "4611686018427387903",
+        "4611686018427387903"
+      ],
+      "comparator": ">",
+      "thresholdValue": "999999999999999999",
+      "compareValue": "999999999999999999",
+      "result": "1"
+    },
+    {
+      "operation": "SUM",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "-4611686018427387903",
+        "-4611686018427387903",
+        "-4611686018427387903"
+      ],
+      "comparator": "<",
+      "thresholdValue": "-999999999999999999",
+      "compareValue": "-999999999999999999",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "VALUE",
+      "values": [
+        "2",
+        "3",
+        "4"
+      ],
+      "result": "24"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "-2",
+        "3"
+      ],
+      "comparator": "<",
+      "thresholdValue": "0",
+      "compareValue": "0",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775"
+      ],
+      "comparator": ">",
+      "thresholdValue": "999999999999999999",
+      "compareValue": "999999999999999999",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "3"
+      ],
+      "result": "5592405",
+      "display": "0.3333"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "1",
+        "1"
+      ],
+      "denominators": [
+        "3",
+        "3"
+      ],
+      "result": "5592405",
+      "display": "0.3333"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "-1"
+      ],
+      "denominators": [
+        "3"
+      ],
+      "result": "-5592405",
+      "display": "-0.3333"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "-3"
+      ],
+      "result": "-5592405",
+      "display": "-0.3333"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "5"
+      ],
+      "denominators": [
+        "0"
+      ],
+      "result": "4611686018427387904"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "8589934591",
+        "8589934591"
+      ],
+      "denominators": [
+        "1",
+        "0"
+      ],
+      "result": "288230376118157312",
+      "display": "17179869182.0000"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "VALUE",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "10"
+      ],
+      "result": "1677721",
+      "display": "0.1000"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "10"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "0.1",
+      "compareValue": "1000",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "10"
+      ],
+      "comparator": "<=",
+      "thresholdValue": "0.1",
+      "compareValue": "1000",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "10"
+      ],
+      "comparator": ">",
+      "thresholdValue": "0.1",
+      "compareValue": "1000",
+      "result": "0"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "10"
+      ],
+      "comparator": "<",
+      "thresholdValue": "0.1",
+      "compareValue": "1000",
+      "result": "0"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1",
+        "1"
+      ],
+      "denominators": [
+        "3",
+        "3"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "0.3333",
+      "compareValue": "3333",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1",
+        "1"
+      ],
+      "denominators": [
+        "3",
+        "3"
+      ],
+      "comparator": ">",
+      "thresholdValue": "0.3334",
+      "compareValue": "3334",
+      "result": "0"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "-4"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "-0.25",
+      "compareValue": "-2500",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1"
+      ],
+      "denominators": [
+        "-4"
+      ],
+      "comparator": ">",
+      "thresholdValue": "-0.25",
+      "compareValue": "-2500",
+      "result": "0"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "-1"
+      ],
+      "denominators": [
+        "-4"
+      ],
+      "comparator": "<=",
+      "thresholdValue": "0.25",
+      "compareValue": "2500",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "3",
+        "4",
+        "5"
+      ],
+      "denominators": [
+        "0",
+        "0",
+        "0"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "1",
+      "compareValue": "10000",
+      "result": "2"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "8589934591",
+        "8589934591",
+        "8589934591"
+      ],
+      "denominators": [
+        "1",
+        "1",
+        "1"
+      ],
+      "comparator": ">",
+      "thresholdValue": "8589934590.9999",
+      "compareValue": "85899345909999",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "8589934591",
+        "8589934591",
+        "8589934591"
+      ],
+      "denominators": [
+        "1",
+        "1",
+        "1"
+      ],
+      "comparator": ">",
+      "thresholdValue": "8589934591",
+      "compareValue": "85899345910000",
+      "result": "0"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "-8589934591",
+        "-8589934591",
+        "-8589934591"
+      ],
+      "denominators": [
+        "1",
+        "1",
+        "1"
+      ],
+      "comparator": "<=",
+      "thresholdValue": "-8589934591",
+      "compareValue": "-85899345910000",
+      "result": "1"
+    },
+    {
+      "operation": "RATIO",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "denominators": [
+        "7",
+        "7",
+        "7",
+        "7",
+        "2"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "0.4999",
+      "compareValue": "4999",
+      "result": "1"
+    }
+  ]
+}

@@ -247,6 +247,7 @@ public class IntegrationAgentService {
         QuerySpec spec = QuerySpec.of(request.operation(), request.denominatorMetric(), request.outputMode(), request.comparator(), request.thresholdValue());
         // İmza, ZKP ve kurum verisinden önce denetlenir
         verifyPipelineManifest(request, jobId, consumerKey, datasetName, metric, spec);
+        spec.requirePlan(request.compareValue(), request.semanticsVersion());
         requireDatabase();
 
         BigInteger value = readMetric(datasetName, metric);
@@ -283,11 +284,7 @@ public class IntegrationAgentService {
                                  String datasetName, String targetMetric, BigInteger denominator, QuerySpec spec,
                                  List<BigInteger> salts, List<List<String>> commitments, String inputCheck) {}
 
-    /** Devrede kullanılan sabit noktalı ölçek ve "payda sıfır" işareti; mp_spdz_service.py ile aynı olmalı. */
-    private static final BigInteger FIXED_SCALE = BigInteger.ONE.shiftLeft(24);
-    private static final BigInteger RATIO_UNDEFINED = BigInteger.ONE.shiftLeft(62);
-
-    /** İşlem ve çıktı biçimi. Kurum bunu imzalar: koordinatör sorguyu değiştirirse tüketici fark eder. */
+    /** İşlem ve çıktı biçimi. Kurum bunu imzalar: koordinatör sorguyu değiştirirse tüketici fark eder. Kurallar QuerySemantics'tedir. */
     private record QuerySpec(String operation, String denominator, String output, String comparator, String threshold) {
 
         static QuerySpec of(String operation, String denominator, String output, String comparator, String threshold) {
@@ -308,10 +305,10 @@ public class IntegrationAgentService {
             if ("THRESHOLD".equals(out)) {
                 cmp = comparator == null ? "" : comparator.trim();
                 limit = threshold == null ? "" : threshold.trim();
-                if (!List.of(">", ">=", "<", "<=").contains(cmp)) {
+                if (!QuerySemantics.COMPARATORS.contains(cmp)) {
                     throw badQuery("Eşik karşılaştırması geçersiz: " + cmp);
                 }
-                if (!limit.matches("RATIO".equals(op) ? "^-?\\d{1,11}(\\.\\d{1,4})?$" : "^-?\\d{1,18}$")) {
+                if (!QuerySemantics.validThresholdValue(op, limit)) {
                     throw badQuery("Eşik değeri geçersiz: " + limit);
                 }
             }
@@ -322,6 +319,22 @@ public class IntegrationAgentService {
             return new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, message);
         }
 
+        /**
+         * Plan Query-to-Crypto'dan gelir; kurum onu kendi hesabıyla karşılaştırır. Sorgu anlamı sürümü farklıysa veya plandaki
+         * karşılaştırma değeri kurumun eşikten hesapladığıyla aynı değilse sorgu çalıştırılmaz.
+         */
+        void requirePlan(String planCompareValue, String planSemanticsVersion) {
+            if (!QuerySemantics.VERSION.equals(planSemanticsVersion)) {
+                throw badQuery("Sorgu anlamı sürümü uyuşmuyor: plan " + planSemanticsVersion + ", kurum ajanı " + QuerySemantics.VERSION
+                        + ". Ajan veya Query-to-Crypto güncellenmeli.");
+            }
+            String own = isThreshold() ? compareValue() : "";
+            if (!own.equals(planCompareValue == null ? "" : planCompareValue.trim())) {
+                throw badQuery("Plandaki karşılaştırma değeri (" + planCompareValue + ") kurumun eşikten hesapladığıyla (" + own
+                        + ") uyuşmuyor; sorgu çalıştırılmadı.");
+            }
+        }
+
         boolean isRatio() {
             return "RATIO".equals(operation);
         }
@@ -330,34 +343,17 @@ public class IntegrationAgentService {
             return "THRESHOLD".equals(output);
         }
 
-        /** Devreye giden eşik: orandaki ondalık eşik sabit noktalı ölçeğe çevrilir. */
-        String engineThreshold() {
-            java.math.BigDecimal value = new java.math.BigDecimal(threshold);
-            return isRatio()
-                    ? value.multiply(new java.math.BigDecimal(FIXED_SCALE)).setScale(0, java.math.RoundingMode.HALF_EVEN).toPlainString()
-                    : value.toPlainString();
+        /** Devreye giden karşılaştırma değeri: oranda eşik x 10^4, diğerlerinde eşiğin kendisi. */
+        String compareValue() {
+            return QuerySemantics.compareValue(operation, threshold).toString();
         }
 
         /** Tek kurum: devrenin vereceği sonucun aynısı. */
         BigInteger localResult(BigInteger value, BigInteger denominatorValue) {
-            boolean undefined = isRatio() && denominatorValue.signum() == 0;
-            BigInteger result = isRatio() && !undefined
-                    ? value.multiply(FIXED_SCALE).divide(denominatorValue)
-                    : (undefined ? RATIO_UNDEFINED : value);
             if (!isThreshold()) {
-                return result;
+                return isRatio() ? QuerySemantics.ratioValue(value, denominatorValue) : value;
             }
-            if (undefined) {
-                return BigInteger.TWO;
-            }
-            int c = result.compareTo(new BigInteger(engineThreshold()));
-            boolean ok = switch (comparator) {
-                case ">" -> c > 0;
-                case ">=" -> c >= 0;
-                case "<" -> c < 0;
-                default -> c <= 0;
-            };
-            return ok ? BigInteger.ONE : BigInteger.ZERO;
+            return QuerySemantics.thresholdResult(operation, comparator, new BigInteger(compareValue()), value, denominatorValue);
         }
     }
 
@@ -384,15 +380,18 @@ public class IntegrationAgentService {
     }
 
     /**
-     * Sonuç bildirimi: v3|kurum|iş|taraf|n|eşik|protokol|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik değeri|anahtar özeti|
-     * maske özeti|maskeli sonuç|girdi kontrolü. Son alan boş ya da "poseidon:" + iş bildirimindeki taahhüt listesinin SHA-256 özetidir.
+     * Sonuç bildirimi: v4|kurum|iş|taraf|n|eşik|protokol|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik değeri|
+     * karşılaştırma değeri|sorgu anlamı sürümü|anahtar özeti|maske özeti|maskeli sonuç|girdi kontrolü.
+     * Karşılaştırma değeri devreye girilen tam sayıdır (değer sorgusunda boş). Son alan boş ya da "poseidon:" + iş bildirimindeki
+     * taahhüt listesinin SHA-256 özetidir.
      */
     private AgentAttestation attest(String jobId, int partyId, int totalParties, int threshold, String protocol,
                                     String datasetName, String targetMetric, QuerySpec spec, String consumerKey, String encrypted, String masked,
                                     String inputCheck) {
-        String payload = String.join("|", "v3", institutionId, jobId, String.valueOf(partyId), String.valueOf(totalParties),
+        String payload = String.join("|", "v4", institutionId, jobId, String.valueOf(partyId), String.valueOf(totalParties),
                 String.valueOf(threshold), protocol, datasetName, targetMetric, spec.denominator(), spec.operation(), spec.output(),
-                spec.comparator(), spec.threshold(), cryptoService.sha256Hex(consumerKey),
+                spec.comparator(), spec.threshold(), spec.isThreshold() ? spec.compareValue() : "", QuerySemantics.VERSION,
+                cryptoService.sha256Hex(consumerKey),
                 cryptoService.sha256Hex(encrypted), masked != null ? masked : "", inputCheck);
         return new AgentAttestation(payload, chamberVcService.signAttestation(payload));
     }
@@ -434,6 +433,7 @@ public class IntegrationAgentService {
         }
 
         QuerySpec spec = QuerySpec.of(init.operation(), init.denominatorMetric(), init.outputMode(), init.comparator(), init.thresholdValue());
+        spec.requirePlan(init.compareValue(), init.semanticsVersion());
         String datasetName = requireName(init.datasetName(), "Tablo adı");
         String targetMetric = requireName(init.targetMetric(), "Sütun adı");
         BigInteger value = readMetric(datasetName, targetMetric);
@@ -540,7 +540,7 @@ public class IntegrationAgentService {
         body.put("outputMode", spec.output());
         if (spec.isThreshold()) {
             body.put("comparator", spec.comparator());
-            body.put("compareValue", spec.engineThreshold());
+            body.put("compareValue", spec.compareValue());
         }
     }
 

@@ -38,6 +38,10 @@ def find_binary(protocol):
 def is_ring_protocol(protocol):
     return protocol == "semi2k"
 
+def ring_bits(q):
+    """Halka protokolünde devrenin derlendiği ve çalıştığı halka; ikisi aynı olmalı."""
+    return RATIO_RING_BITS if q["operation"] == "RATIO" else RING_BITS
+
 def corruption_bound(threshold, n):
     """API'deki threshold, yeniden yapılandırma eşiğidir (t); MP-SPDZ'nin -T değeri ise bozulabilecek taraf sayısıdır (t-1).
     Shamir çarpması için 2T < N şarttır."""
@@ -48,6 +52,11 @@ def corruption_bound(threshold, n):
 
 def parse_result(text):
     for line in text.splitlines():
+        if LIMIT_REJECTED_TAG in line:
+            flags = line.split(LIMIT_REJECTED_TAG, 1)[1].split()
+            parties = [str(i + 1) for i, f in enumerate(flags) if f != "0"]
+            raise InputRejected("Taraflar devreye aynı eşik değerini girmedi (1. taraftan farklı olanlar: %s); sonuç açılmadı."
+                                % ", ".join(parties))
         if INPUT_REJECTED_TAG in line:
             flags = line.split(INPUT_REJECTED_TAG, 1)[1].split()
             parties = [str(i + 1) for i, f in enumerate(flags) if f != "0"]
@@ -57,7 +66,7 @@ def parse_result(text):
     return None
 
 class InputRejected(Exception):
-    """Bir kurumun MPC girdisi yayınladığı taahhütle uyuşmadı."""
+    """Bir kurumun MPC girdisi yayınladığı taahhütle ya da imzalanan eşikle uyuşmadı: devre sonucu açmadı."""
 
 
 def job_data_dir(job_id):
@@ -101,9 +110,19 @@ def prepare_job_cert(data, pid):
 
 RESULT_FIELD_PRIME = 2 ** 255 - 19
 RING_BITS = 128
+# Oran bölmesi (62 bit sabit nokta) halkada en az 134 bit ister: oran 2 kurumda 192 bitlik halkada çalışır.
+# Sonuç + maske 2^188'in altında kaldığından halkada taşmaz; tüketici maskeyi çıkarıp 2^128'e göre indirdiğinde
+# 128 bitlik halkadaki sonucun aynısını bulur. Koordinatör ve tarayıcı bu yüzden değişmez.
+RATIO_RING_BITS = 192
 MASK_LIMB_BITS = 62  # MP-SPDZ metin girdisi işaretli 64 bit; büyük maske parçalar halinde okunur
-MASK_LIMBS = {True: 3, False: 5}  # halka 128 bit, alan 255 bit: maske sonucu istatistiksel olarak gizler
-# Oran 24 kesir bitiyle hesaplanır: son bitteki ±1 sapma (≈6e-8) dört ondalıklı gösterime neredeyse hiç yansımaz.
+MASK_LIMBS = {True: 3, False: 5}  # halka 128 veya 192 bit, alan 255 bit: maske sonucu istatistiksel olarak gizler
+# Sorgu anlamı (qs1): Query-to-Crypto, koordinatör, ajan ve tarayıcıyla aynı kurallar. Hepsi
+# ../query-semantics/query-semantics.json vektörlerini birebir üretmelidir (tests/test_semantics.py, tests/test_parties.py).
+QUERY_SEMANTICS_VERSION = "qs1"
+# Oran eşiği bölünmeden, kesin karşılaştırılır: pay x 10^4 ile karşılaştırma değeri (eşik x 10^4) x payda.
+RATIO_THRESHOLD_SCALE = 10 ** 4
+THRESHOLD_UNDEFINED = 2  # eşik sorgusunda "payda sıfır" cevabı (0 hayır, 1 evet)
+# Oran değeri 24 kesir bitiyle hesaplanır: son bitteki ±1 sapma (≈6e-8) dört ondalıklı gösterime neredeyse hiç yansımaz.
 # Toplam bit: kurum girdisi < 2^33 olduğundan pay ve payda < 2^37; 37 + 24 + 1 = 62 bit, -F 64 içinde kalır.
 FIXED_SCALE_BITS = 24
 FIXED_TOTAL_BITS = 62
@@ -118,6 +137,7 @@ BN254_PRIME = 218882428718392752222464057452572750885483644004160343436982041865
 COMMITMENT_OFFSET = 1 << 63  # zkp_anoncreds/predicate-proof-service.ts ile aynı: taahhüt Poseidon(değer + 2^63, tuz)
 BIG_LIMBS = 5  # 254 bitlik tuz ve taahhütler 62 bitlik parçalarla girilir
 INPUT_REJECTED_TAG = "AYROTEK_VERIMARKET_INPUT_REJECTED:"
+LIMIT_REJECTED_TAG = "AYROTEK_VERIMARKET_LIMIT_REJECTED:"
 with open(os.path.join(BASE_DIR, "poseidon_t3.json")) as _fh:
     POSEIDON = json.load(_fh)
 
@@ -221,9 +241,16 @@ def masked_circuit_source(n, ring, q):
     lines = ["a = [sint.get_input_from(i) for i in range(%d)]" % n]
     if op == "RATIO":
         lines.append("b = [sint.get_input_from(i) for i in range(%d)]" % n)
-    if q["output"] == "THRESHOLD":
-        # Eşik devreye gömülmez: her yeni eşikte yeniden derleme olmaz. Tüm kurumlar eşiği imzalar, tüketici doğrular.
-        lines.append("limit = sint.get_input_from(0)")
+    threshold = q["output"] == "THRESHOLD"
+    if threshold:
+        # Eşik devreye gömülmez: her yeni eşikte yeniden derleme olmaz. Her taraf, imzaladığı eşikten kendi hesapladığı
+        # karşılaştırma değerini girer; değerler açılıp karşılaştırılır. Tek bir taraf eşiği değiştirip cevabı çeviremez:
+        # farklı bir değer girerse sonuç açılmaz. Eşik gizli değildir, kurumların hepsi onu imzalar.
+        lines += ["limits = [sint.get_input_from(i) for i in range(%d)]" % n,
+                  "opened_limits = [x.reveal() for x in limits]",
+                  "limit_bad = [cint(0)] + [(opened_limits[i] != opened_limits[0]) for i in range(1, %d)]" % n,
+                  "total_limit_bad = sum(limit_bad)",
+                  "limit = opened_limits[0]"]
     lines += ["def read_mask(i):",
               "    m = sint.get_input_from(i)",
               "    for _ in range(%d):" % (MASK_LIMBS[ring] - 1),
@@ -234,26 +261,55 @@ def masked_circuit_source(n, ring, q):
         lines.append("r = sum(a)")
     elif op == "PRODUCT":
         lines += ["r = a[0]", "for x in a[1:]:", "    r = r * x"]
+    elif threshold:
+        # Oran eşiği: bölme yok. pay/payda ? c/10^4  <=>  (pay x 10^4 - c x payda) x işaret(payda) ? 0 (kesin)
+        lines += ["num = sum(a)",
+                  "den = sum(b)",
+                  "zero = (den == 0)",
+                  "negative = (den < 0)",
+                  "d = (num * %d - limit * den) * (1 - 2 * negative)" % RATIO_THRESHOLD_SCALE,
+                  "bit = (d %s 0)" % q["comparator"],
+                  "r = zero * %d + (1 - zero) * bit" % THRESHOLD_UNDEFINED]
     else:
         lines += ["sfix.set_precision(%d, %d)" % (FIXED_SCALE_BITS, FIXED_TOTAL_BITS),
                   "den = sum(b)",
                   "zero = (den == 0)",
                   "q = (sfix(sum(a)) / sfix(den)).v",
                   "r = zero * %d + (1 - zero) * q" % RATIO_UNDEFINED]
-    if q["output"] == "THRESHOLD":
-        lines.append("bit = (r %s limit)" % q["comparator"])
-        lines.append("r = zero * 2 + (1 - zero) * bit" if op == "RATIO" else "r = bit")
+    if threshold and op != "RATIO":
+        lines.append("r = (r %s limit)" % q["comparator"])
+    # Sonuç yalnızca bütün kontroller geçerse açılır: önce eşik, sonra (Shamir'de) girdi taahhütleri
+    output = ["print_ln('%s%%s', (r + mask).reveal())" % RESULT_TAG]
     if q["inputCheck"]:
         lines += input_check_source(n, q)
-        lines += ["@if_e(total_bad == 0)",
-                  "def _():",
-                  "    print_ln('%s%%s', (r + mask).reveal())" % RESULT_TAG,
-                  "@else_",
-                  "def _():",
-                  "    print_ln('%s' + ' %%s' * %d, *bad)" % (INPUT_REJECTED_TAG, n)]
+        output = gated("total_bad == 0", output, ["print_ln('%s' + ' %%s' * %d, *bad)" % (INPUT_REJECTED_TAG, n)])
+    if threshold:
+        output = gated("total_limit_bad == 0", output, ["print_ln('%s' + ' %%s' * %d, *limit_bad)" % (LIMIT_REJECTED_TAG, n)])
+    return "\n".join(lines + output) + "\n"
+
+
+def gated(condition, then_lines, else_lines):
+    """Devrede açık (cint) bir koşula bağlı iki dal; iç içe kullanılabilir."""
+    return (["@if_e(%s)" % condition, "def _():"] + ["    " + line for line in then_lines]
+            + ["@else_", "def _():"] + ["    " + line for line in else_lines])
+
+
+def comparison_bits(q, n):
+    """Alanda karşılaştırmanın bit genişliği (-F): karşılaştırılan farkın en büyük mutlak değeri, işaret biti ile sığmalı.
+    Karşılaştırma değeri |c| < 2^62 (parse_query). Halkada karşılaştırma halkanın tamamıyla yapılır, bu değer kullanılmaz."""
+    if q["output"] != "THRESHOLD":
+        return 64
+    bound, limit = INPUT_BOUNDS[q["operation"]], 2 ** 62
+    if q["operation"] == "SUM":
+        largest = n * bound + limit
+    elif q["operation"] == "PRODUCT":
+        largest = bound ** n + limit
     else:
-        lines.append("print_ln('%s%%s', (r + mask).reveal())" % RESULT_TAG)
-    return "\n".join(lines) + "\n"
+        largest = n * bound * RATIO_THRESHOLD_SCALE + limit * n * bound
+    bits = largest.bit_length() + 1
+    if bits + 40 >= BN254_PRIME.bit_length() - 1:
+        raise ValueError("Bu sorgu %d kurumla karşılaştırma alanına sığmıyor." % n)
+    return bits
 
 
 def ensure_masked_compiled(n, protocol, q):
@@ -264,12 +320,12 @@ def ensure_masked_compiled(n, protocol, q):
         raise ValueError("Çarpım en fazla %d kurumla yapılabilir." % MAX_PRODUCT_PARTIES)
     source = masked_circuit_source(n, ring, q)
     if ring:
-        field_args = ["-R", str(RING_BITS)]
+        field_args = ["-R", str(ring_bits(q))]
     else:
         # Asal derlemeye verilmez, taraflara çalışırken -P ile verilir. Derleyici asalı bilirse ona özel kod üretir;
         # BN254 gibi ikinin kuvvetinden uzak bir asalda bu kod bölme ve karşılaştırmayı onlarca kat pahalılaştırır.
         # Asalsız derlemede istatistiksel maskeli genel kod çıkar: her iki alanda da (-F bit + 40 bit) < asal olduğundan doğrudur.
-        field_args = ["-F", "200" if q["operation"] == "PRODUCT" and q["output"] == "THRESHOLD" else "64"]
+        field_args = ["-F", str(comparison_bits(q, n))]
     # Derleme ayarları da ada girer: ayar değişince önbellekteki eski devre kullanılmaz
     name = "verimarket_%s_%s" % ("r" if ring else "f", hashlib.sha256((source + "|" + " ".join(field_args)).encode()).hexdigest()[:16])
     src = os.path.join(MPSPDZ_HOME, "Programs", "Source", name + ".mpc")
@@ -315,7 +371,7 @@ def run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator
     if rest != 0 or mask < 0:
         raise ValueError("Maske beklenen aralıkta değil.")
     inputs = [value] + ([denominator] if q["operation"] == "RATIO" else [])
-    if q["output"] == "THRESHOLD" and pid == 0:
+    if q["output"] == "THRESHOLD":
         inputs.append(q["compareValue"])
     inputs += limbs
     if q["inputCheck"]:
@@ -335,7 +391,7 @@ def run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator
         fh.write("\n".join(hosts) + "\n")
     cmd = [binary, "-N", str(n), "-p", str(pid), "-pn", str(base_port), "-IF", input_prefix, "--ip-file-name", hosts_file, "-OF", "."]
     if ring:
-        cmd += ["-R", str(RING_BITS)]
+        cmd += ["-R", str(ring_bits(q))]
     else:
         cmd += ["-T", str(corrupt), "-P", str(field_prime(q))]
     p = subprocess.run(cmd + [name], cwd=job_dir, capture_output=True, text=True, timeout=PARTY_TIMEOUT)
