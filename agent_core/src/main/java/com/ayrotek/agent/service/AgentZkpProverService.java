@@ -26,7 +26,7 @@ import java.util.*;
  * Belgeyi kurum kendisi imzalar; kanıt "bu kurumun imzaladığı değer koşulu sağlıyor" der, değerin gerçekliğini garanti etmez.
  */
 @Service
-public class AgentZkpProverService {
+public class AgentZkpProverService implements CommitmentStore {
 
     private static final Logger log = LoggerFactory.getLogger(AgentZkpProverService.class);
 
@@ -62,19 +62,31 @@ public class AgentZkpProverService {
 
     private record ZkpResponse(int status, JsonNode body) {}
 
-    /** Yayınlanan taahhüdün açılımı: değer, tuz ve taahhüt. Yalnızca bu makinede kalır; MPC girdi kontrolünde kullanılır. */
-    public record Opening(java.math.BigInteger value, java.math.BigInteger salt, String commitment) {}
-
-    public Opening opening(String institutionId, String tableName, String metric) {
+    /** Saklanan açılım (değer, tuz, taahhüt); yalnızca bu makinede kalır. Sütun hiç taahhüt edilmediyse boş. */
+    @Override
+    public java.util.Optional<CommitmentStore.Opening> opening(String institutionId, String tableName, String metric) {
         ZkpResponse response = post("/api/institution/opening", Map.of("institutionId", institutionId, "tableName", tableName, "metric", metric), 10);
         if (response.status() == 404) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, institutionId + " '" + metric + "' sütununu bu veri setinde yayınlamamış. Veri setinin yeniden yayınlanması gerekir.");
+            return java.util.Optional.empty();
         }
         if (response.status() != 200) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Kurumun kanıt motoru taahhüdü okuyamadı.");
         }
         JsonNode b = response.body();
-        return new Opening(new java.math.BigInteger(b.path("value").asText()), new java.math.BigInteger(b.path("salt").asText()), b.path("commitment").asText());
+        return java.util.Optional.of(new CommitmentStore.Opening(new java.math.BigInteger(b.path("value").asText()),
+                new java.math.BigInteger(b.path("salt").asText()), b.path("commitment").asText()));
+    }
+
+    /** Değeri yeni tuzla taahhüt eder; ne zaman yenileneceğine PublicationService karar verir. */
+    @Override
+    public String commit(String institutionId, String tableName, String metric, java.math.BigInteger value) {
+        ZkpResponse response = post("/api/institution/commit",
+                Map.of("institutionId", institutionId, "tableName", tableName, "metric", metric, "value", value.toString()), 30);
+        if (response.status() != 200) {
+            log.error("[AgentZkpProver] Taahhüt üretilemedi: {}", response.body().path("error").asText());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Kurumun kanıt motoru taahhüt üretemedi.");
+        }
+        return response.body().path("commitment").asText();
     }
 
     private ZkpResponse post(String path, Map<String, Object> body, int timeoutSeconds) {
@@ -96,27 +108,19 @@ public class AgentZkpProverService {
         }
     }
 
-    public record PublishedCredential(String credDefId, Map<String, String> commitments) {}
 
     /** Yayında çağrılır: kurum kimliği belgesini düzenler ve her kanıtlanabilir sütun için taahhüt üretir. */
-    public PublishedCredential issueInstitutionCredential(String institutionId, String tableName, Map<String, java.math.BigInteger> metrics) {
-        Map<String, Object> provable = new LinkedHashMap<>();
-        metrics.forEach((column, value) -> {
-            if (isProvable(value)) {
-                provable.put(column, value.toString());
-            }
-        });
+    /** Kurumun kalıcı kimlik belgesini düzenler (değerler bu belgeye girmez; taahhütler PublicationService'tedir). */
+    public String issueInstitutionCredential(String institutionId, String tableName) {
         ZkpResponse response = post("/api/institution/credential", Map.of(
                 "institutionId", institutionId,
                 "tableName", tableName,
-                "attributeValues", Map.of("dataset_id", "DS-" + institutionId, "institution_id", institutionId),
-                "metrics", provable), 120);
+                "attributeValues", Map.of("dataset_id", "DS-" + institutionId, "institution_id", institutionId)), 120);
         if (response.status() != 200) {
             log.error("[AgentZkpProver] Belge düzenlenemedi: {}", response.body().path("error").asText());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Kurum belgesi düzenlenemedi.");
         }
-        Map<String, String> commitments = objectMapper.convertValue(response.body().path("commitments"), new TypeReference<>() {});
-        return new PublishedCredential(response.body().path("credDefId").asText(), commitments);
+        return response.body().path("credDefId").asText();
     }
 
     private Map<String, Object> createProof(String institutionId, String tableName, String nonce, List<Map<String, Object>> predicates) {
@@ -166,31 +170,24 @@ public class AgentZkpProverService {
         );
     }
 
-    /** Koşul kanıtı (PLONK): değeri açmadan taahhüt edilen değerin koşulu sağladığını gösterir. */
-    public Map<String, Object> provePredicate(String institutionId, String tableName, String metric, java.math.BigInteger currentValue,
-                                              String comparator, java.math.BigInteger limit, String nonce, String publishedCommitment) {
+    /**
+     * Koşul kanıtı (PLONK): değeri açmadan, yayınlanmış taahhüdün içindeki değerin koşulu sağladığını gösterir.
+     * Güncelliğe PublicationService önceden karar verir; araya yeni yayın girdiyse kanıt üretilmez.
+     */
+    public Map<String, Object> provePredicate(String institutionId, String tableName, String metric, String commitment,
+                                              String comparator, java.math.BigInteger limit, String nonce) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("institutionId", institutionId);
         body.put("tableName", tableName);
         body.put("metric", metric);
-        body.put("currentValue", currentValue.toString());
+        body.put("commitment", commitment);
         body.put("comparator", comparator);
         body.put("limit", limit.toString());
         body.put("nonce", nonce);
-        if (publishedCommitment != null && !publishedCommitment.isBlank()) {
-            body.put("publishedCommitment", publishedCommitment);
-        }
         ZkpResponse response = post("/api/institution/predicate-proof", body, 60);
-        if (response.status() == 404) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, institutionId + " bu sütunu henüz yayınlamadı. Veri setinin yeniden yayınlanması gerekir.");
-        }
-        if (response.status() == 409 && "STALE_PUBLICATION".equals(response.body().path("code").asText())) {
+        if (response.status() == 404 || response.status() == 409) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    institutionId + " bu veri setindeki yayınını yenilemeli: yayından sonra aynı sütunu başka bir yayınla yeniden taahhüt etti.");
-        }
-        if (response.status() == 422 && "VALUE_CHANGED".equals(response.body().path("code").asText())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    institutionId + " verisi yayından sonra değişmiş. Kurumun veri setini yeniden yayınlaması gerekir.");
+                    institutionId + " kanıt sırasında yayınını yeniledi; sorguyu tekrar deneyin.");
         }
         if (response.status() != 200) {
             log.warn("[AgentZkpProver] Koşul kanıtı üretilemedi ({} {}): {}", response.status(),

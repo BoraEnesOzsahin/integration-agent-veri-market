@@ -20,7 +20,7 @@ public final class SignedStatements {
 
     public static final String JOB = "job1";
     public static final String RUN = "run1";
-    public static final String PIPE = "pipe1";
+    public static final String PIPE = "pipe2";
     public static final String ABORT = "abort1";
     public static final String ATTESTATION = "v4";
 
@@ -85,16 +85,25 @@ public final class SignedStatements {
                 sha256Hex(consumerPublicKey), certField.toString());
     }
 
-    /** Tek kurum sorgu bildirimi: pipe1|iş|bitiş|sha256(tüketiciAnahtarı)|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik. */
+    /**
+     * Tek kurum sorgu bildirimi: pipe2|iş|bitiş|sha256(tüketiciAnahtarı)|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik|taahhütler.
+     * Taahhütler, kurumun bu veri setinde yayınladığıdır (1=C[/C], sütun sırasıyla): ajan güncelliği bunlarla denetler.
+     */
     public static String pipe(String jobId, long deadline, String consumerPublicKey, String datasetName, String targetMetric,
-                              String denominatorMetric, String operation, String outputMode, String comparator, String thresholdValue) {
+                              String denominatorMetric, String operation, String outputMode, String comparator, String thresholdValue,
+                              String commitments) {
         return join(PIPE, jobId, String.valueOf(deadline), sha256Hex(consumerPublicKey), datasetName, targetMetric, denominatorMetric,
-                operation, outputMode, comparator, thresholdValue);
+                operation, outputMode, comparator, thresholdValue, commitments);
     }
 
     /** Tek kurum bildiriminin bitişi (epoch sn). */
     public static long pipeDeadline(String manifest) {
-        return Long.parseLong(split(manifest, 11, PIPE)[2]);
+        return Long.parseLong(split(manifest, 12, PIPE)[2]);
+    }
+
+    /** Tek kurum bildirimindeki yayınlanmış taahhüt alanı. */
+    public static String pipeCommitments(String manifest) {
+        return split(manifest, 12, PIPE)[11];
     }
 
     /** abort1|iş|geçerlilik → geçerlilik (epoch sn); başka bir işin iptali reddedilir. */

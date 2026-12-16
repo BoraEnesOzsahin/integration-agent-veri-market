@@ -34,6 +34,7 @@ public class AgentChamberVcService {
     private final AgentDatabaseService databaseService;
     private final AgentCryptoService cryptoService;
     private final AgentZkpProverService zkpProverService;
+    private final PublicationService publicationService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     /** İmza için kanonik (anahtarları sıralı) JSON üretir. */
     private final ObjectMapper canonicalMapper = new ObjectMapper()
@@ -93,10 +94,12 @@ public class AgentChamberVcService {
         return claim;
     }
 
-    public AgentChamberVcService(AgentDatabaseService databaseService, AgentCryptoService cryptoService, AgentZkpProverService zkpProverService) {
+    public AgentChamberVcService(AgentDatabaseService databaseService, AgentCryptoService cryptoService, AgentZkpProverService zkpProverService,
+                                 PublicationService publicationService) {
         this.databaseService = databaseService;
         this.cryptoService = cryptoService;
         this.zkpProverService = zkpProverService;
+        this.publicationService = publicationService;
     }
 
     /**
@@ -142,13 +145,13 @@ public class AgentChamberVcService {
                 institutionId, table, targetColumns);
 
         // Koşul kanıtları bu belgeden üretilir; düzenlenemezse yayın da yapılmaz
-        var published = zkpProverService.issueInstitutionCredential(institutionId, table, metrics);
-        published.commitments().forEach((column, commitment) -> {
+        // Kimlik belgesi ve taahhütler: değeri değişmeyen sütunun taahhüdü korunur (platform yeni sürüm açmaz)
+        String credDefId = zkpProverService.issueInstitutionCredential(institutionId, table);
+        publicationService.publish(institutionId, table, metrics).forEach((column, commitment) -> {
             @SuppressWarnings("unchecked")
             Map<String, Object> claim = (Map<String, Object>) claims.get(column);
             claim.put("predicateCommitment", commitment);
         });
-        String credDefId = published.credDefId();
         return buildAndSignVc(chamberId, cat, table, institutionId, institutionName, serverPort, claims, targetColumns, List.of("donem", "yil"), credDefId);
     }
 

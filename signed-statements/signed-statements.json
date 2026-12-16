@@ -44,7 +44,7 @@
     "jobRing": {
       "signer": "coordinator",
       "readBy": "agent",
-      "note": "2 institutions: no commitments (empty last field)",
+      "note": "2 institutions: commitments are still carried (freshness), no circuit input check",
       "example": {
         "jobId": "q-2b",
         "reconstructionThreshold": 2,
@@ -54,9 +54,16 @@
           "1": "http://10.0.0.1:8083",
           "2": "http://10.0.0.2:8083"
         },
-        "commitments": []
+        "commitments": [
+          [
+            "1111"
+          ],
+          [
+            "2221"
+          ]
+        ]
       },
-      "canonical": "job1|q-2b|2|2|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083|"
+      "canonical": "job1|q-2b|2|2|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083|1=1111,2=2221"
     },
     "run": {
       "signer": "coordinator",
@@ -88,7 +95,7 @@
       "signer": "coordinator",
       "readBy": "agent",
       "fields": [
-        "pipe1",
+        "pipe2",
         "jobId",
         "deadline",
         "sha256(consumerPublicKey)",
@@ -98,7 +105,8 @@
         "operation",
         "outputMode",
         "comparator",
-        "thresholdValue"
+        "thresholdValue",
+        "commitments"
       ],
       "example": {
         "jobId": "q-9",
@@ -110,9 +118,15 @@
         "operation": "RATIO",
         "outputMode": "THRESHOLD",
         "comparator": ">=",
-        "thresholdValue": "0.1"
+        "thresholdValue": "0.1",
+        "commitments": [
+          [
+            "1111",
+            "1112"
+          ]
+        ]
       },
-      "canonical": "pipe1|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1"
+      "canonical": "pipe2|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1=1111/1112"
     },
     "abort": {
       "signer": "coordinator",
@@ -286,6 +300,11 @@
       "statement": "abort",
       "canonical": "abort|q-1f2e|1781000120",
       "why": "untagged version"
+    },
+    {
+      "statement": "pipe",
+      "canonical": "pipe1|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1",
+      "why": "old version without published commitments"
     },
     {
       "statement": "abort",

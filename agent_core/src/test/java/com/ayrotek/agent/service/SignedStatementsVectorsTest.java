@@ -73,10 +73,14 @@ class SignedStatementsVectorsTest {
                 intMap(r.path("certs"))));
         JsonNode p = ex("pipe");
         assertEquals(p.path("deadline").asLong(), SignedStatements.pipeDeadline(canonical("pipe")));
+        List<String> own = new java.util.ArrayList<>();
+        p.path("commitments").get(0).forEach(v -> own.add(v.asText()));
+        String field = SignedStatements.pipeCommitments(canonical("pipe"));
+        assertEquals(List.of(own), SignedStatements.parseCommitments(field, 1, own.size()));
         assertEquals(canonical("pipe"), SignedStatements.pipe(p.path("jobId").asText(), p.path("deadline").asLong(),
                 p.path("consumerPublicKey").asText(), p.path("datasetName").asText(), p.path("targetMetric").asText(),
                 p.path("denominatorMetric").asText(), p.path("operation").asText(), p.path("outputMode").asText(),
-                p.path("comparator").asText(), p.path("thresholdValue").asText()));
+                p.path("comparator").asText(), p.path("thresholdValue").asText(), field));
         JsonNode a = ex("abort");
         assertEquals(a.path("validUntil").asLong(), SignedStatements.parseAbort(canonical("abort"), a.path("jobId").asText()));
         assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseAbort(canonical("abort"), "q-other"));
@@ -106,10 +110,11 @@ class SignedStatementsVectorsTest {
             switch (statement) {
                 case "job" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseJob(text), r.toString());
                 case "abort" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseAbort(text, "q-1f2e"), r.toString());
+                case "pipe" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipeDeadline(text), r.toString());
                 default -> { } // tarayıcının okuduğu bildirimler JS testinde
             }
         }
         assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipeDeadline(canonical("run")));
-        assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipe("q", 1, "k", "kar|analizi", "m", "", "SUM", "VALUE", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipe("q", 1, "k", "kar|analizi", "m", "", "SUM", "VALUE", "", "", "1=1"));
     }
 }

@@ -53,19 +53,19 @@ export class InstitutionController {
 
   issueCredential = async (req: Request, res: Response) => {
     try {
-      const { institutionId, tableName, attributeValues, metrics } = req.body ?? {}
+      const { institutionId, tableName, attributeValues } = req.body ?? {}
       if (!institutionId || !tableName || !attributeValues || Object.keys(attributeValues).length === 0) {
         throw new Error('institutionId, tableName and attributeValues are required.')
       }
       // Aynı kurumun eşzamanlı yayınları sırayla işlenir: kimlik ve belge tanımı iki kez üretilmez
-      const result = await serialized(String(institutionId), () => this.issue(String(institutionId), String(tableName), attributeValues, metrics))
+      const result = await serialized(String(institutionId), () => this.issue(String(institutionId), String(tableName), attributeValues))
       res.json({ ok: true, ...result })
     } catch (error: any) {
       res.status(400).json({ ok: false, error: error.message })
     }
   }
 
-  private async issue(institutionId: string, tableName: string, attributeValues: Record<string, unknown>, metrics: Record<string, unknown> | undefined) {
+  private async issue(institutionId: string, tableName: string, attributeValues: Record<string, unknown>) {
     const values: Record<string, string> = {}
     for (const [k, v] of Object.entries(attributeValues)) {
       values[k] = String(v)
@@ -122,23 +122,30 @@ export class InstitutionController {
       credential: held.credentialJson,
     })
 
-    // Değer değiştiyse yeni tuzla taahhüt; değişmediyse önceki taahhüt aynen kalır ve platform yeni sürüm açmaz.
-    // Yayınlanan yalnızca taahhüttür: aynı taahhüt yalnızca "değer değişmedi" bilgisini verir, değeri vermez.
-    const commitments: Record<string, string> = {}
-    for (const [metric, value] of Object.entries(metrics ?? {})) {
-      const stored = await getPredicateCommitment(institutionId, tableName, metric)
-      if (stored && stored.value === String(value)) {
-        commitments[metric] = stored.commitment
-        continue
-      }
-      const committed = await this.predicateProofService.commit(String(value))
-      await savePredicateCommitment(institutionId, tableName, metric, committed)
-      commitments[metric] = committed.commitment
-    }
-    return { credDefId, attributeNames: names, commitments }
+    return { credDefId, attributeNames: names }
   }
 
-  /** Koşul kanıtı (PLONK): koşul sağlanmıyorsa veya değer yayından sonra değiştiyse üretilmez. */
+  /**
+   * Değeri yeni bir tuzla taahhüt eder ve açılımı saklar. Yayında hangi sütunun yeniden taahhüt edileceğine (değer
+   * değişmediyse önceki taahhüdün korunmasına) ajanın yayın modülü karar verir; burası yalnızca saklar ve üretir.
+   */
+  commit = async (req: Request, res: Response) => {
+    try {
+      const { institutionId, tableName, metric, value } = req.body ?? {}
+      if (!institutionId || !tableName || !metric || value === undefined || !/^-?\d{1,19}$/.test(String(value))) {
+        throw new Error('institutionId, tableName, metric and an integer value are required.')
+      }
+      const committed = await serialized(`${institutionId}/${tableName}/${metric}`, async () => {
+        const c = await this.predicateProofService.commit(String(value))
+        await savePredicateCommitment(String(institutionId), String(tableName), String(metric), c)
+        return c
+      })
+      res.json({ ok: true, commitment: committed.commitment })
+    } catch (error: any) {
+      res.status(400).json({ ok: false, error: error.message })
+    }
+  }
+
   /**
    * Taahhüdün açılımı (değer ve tuz): yalnızca aynı makinedeki ajan çağırır; MPC girdi kontrolünde kurumun kendi
    * değerinin ve tuzunun gizli girdisi olur. Motor 127.0.0.1'i dinler, tuz makineden çıkmaz.
@@ -152,19 +159,19 @@ export class InstitutionController {
     res.json({ ok: true, value: stored.value, salt: stored.salt, commitment: stored.commitment })
   }
 
+  /**
+   * Koşul kanıtı (PLONK), saklanan açılımdan. Yayının güncelliğine ajanın yayın modülü kanıttan önce karar verir;
+   * istenen taahhüt saklanan değilse (araya yeni yayın girdiyse) kanıt üretilmez.
+   */
   createPredicateProof = async (req: Request, res: Response) => {
     try {
-      const { institutionId, tableName, metric, currentValue, comparator, limit, nonce, publishedCommitment } = req.body ?? {}
+      const { institutionId, tableName, metric, commitment, comparator, limit, nonce } = req.body ?? {}
       const stored = await getPredicateCommitment(institutionId, tableName, metric)
       if (!stored) {
         return res.status(404).json({ ok: false, code: 'NO_COMMITMENT', error: 'Bu sütun için yayınlanmış taahhüt yok.' })
       }
-      if (stored.value !== String(currentValue)) {
-        return res.status(422).json({ ok: false, code: 'VALUE_CHANGED', error: 'Değer yayından sonra değişti.' })
-      }
-      // Taahhüt tabloya bağlı saklanır: aynı sütun başka bir veri setinde yeniden taahhüt edildiyse bu yayın eskimiştir
-      if (publishedCommitment && stored.commitment !== String(publishedCommitment)) {
-        return res.status(409).json({ ok: false, code: 'STALE_PUBLICATION', error: 'Bu veri setindeki yayın güncel taahhüde ait değil.' })
+      if (stored.commitment !== String(commitment)) {
+        return res.status(409).json({ ok: false, code: 'COMMITMENT_REPLACED', error: 'Taahhüt kanıttan önce yenilendi.' })
       }
       const { proof, publicSignals } = await this.predicateProofService.prove({ ...stored, comparator, limit: String(limit), nonce: String(nonce) })
       res.json({ ok: true, proof, publicSignals })

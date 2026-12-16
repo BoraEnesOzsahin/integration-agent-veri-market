@@ -36,6 +36,7 @@ public class IntegrationAgentService {
     private final AgentDatabaseService databaseService;
     private final AgentZkpProverService zkpProverService;
     private final AgentChamberVcService chamberVcService;
+    private final PublicationService publicationService;
 
     private final java.net.http.HttpClient engineHttp = java.net.http.HttpClient.newBuilder()
             .connectTimeout(java.time.Duration.ofSeconds(5)).build();
@@ -59,7 +60,8 @@ public class IntegrationAgentService {
     }
 
     /** pipe1|iş|bitiş|anahtarÖzeti|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik: yalnızca koordinatör tek kurum sorgusu başlatabilir. */
-    private void verifyPipelineManifest(AgentPipelineRequest request, String jobId, String consumerKey, String datasetName, String metric, QuerySpec spec) {
+    /** İmzalı tek kurum bildirimini denetler; kurumun bu veri setinde yayınladığı taahhüt alanını döner. */
+    private String verifyPipelineManifest(AgentPipelineRequest request, String jobId, String consumerKey, String datasetName, String metric, QuerySpec spec) {
         String manifest = request.requestManifest();
         String sigHex = request.requestManifestSignature();
         if (manifest == null || sigHex == null || manifest.isBlank() || sigHex.isBlank()) {
@@ -69,10 +71,12 @@ public class IntegrationAgentService {
         long now = Instant.now().getEpochSecond();
         long expires;
         String expected;
+        String commitments;
         try {
             expires = SignedStatements.pipeDeadline(manifest);
+            commitments = SignedStatements.pipeCommitments(manifest);
             expected = SignedStatements.pipe(jobId, expires, consumerKey, datasetName, metric, spec.denominator(), spec.operation(),
-                    spec.output(), spec.comparator(), spec.threshold());
+                    spec.output(), spec.comparator(), spec.threshold(), commitments);
         } catch (IllegalArgumentException e) {
             throw forbidden("Sorgu bildirimi istekle uyuşmuyor veya süresi dolmuş.");
         }
@@ -83,6 +87,32 @@ public class IntegrationAgentService {
         if (usedPipelineJobs.putIfAbsent(jobId, expires) != null) {
             throw forbidden("Bu sorgu bildirimi daha önce kullanılmış.");
         }
+        return commitments;
+    }
+
+    /** Sorgunun okuduğu sütunların bugünkü değerleri (sütun sırasıyla). */
+    private Map<String, BigInteger> currentValues(String datasetName, String targetMetric, QuerySpec spec) {
+        Map<String, BigInteger> current = new LinkedHashMap<>();
+        current.put(targetMetric, readMetric(datasetName, targetMetric));
+        if (spec.isRatio()) {
+            current.put(spec.denominator(), readMetric(datasetName, spec.denominator()));
+        }
+        return current;
+    }
+
+    /** Taahhüt alanındaki bu tarafın taahhütleri, sütun adlarıyla. */
+    private static Map<String, String> publishedFor(String commitmentsField, int parties, int partyId, List<String> columns) {
+        List<List<String>> all;
+        try {
+            all = SignedStatements.parseCommitments(commitmentsField, parties, columns.size());
+        } catch (IllegalArgumentException e) {
+            throw forbidden(e.getMessage());
+        }
+        Map<String, String> published = new LinkedHashMap<>();
+        for (int c = 0; c < columns.size(); c++) {
+            published.put(columns.get(c), all.get(partyId - 1).get(c));
+        }
+        return published;
     }
 
     /** İmzalı iş bildiriminden alınanlar: taahhüt alanı ve işin süre sınırı (epoch sn). */
@@ -214,11 +244,13 @@ public class IntegrationAgentService {
     public IntegrationAgentService(AgentCryptoService cryptoService,
                                    AgentDatabaseService databaseService,
                                    AgentZkpProverService zkpProverService,
-                                   AgentChamberVcService chamberVcService) {
+                                   AgentChamberVcService chamberVcService,
+                                   PublicationService publicationService) {
         this.cryptoService = cryptoService;
         this.databaseService = databaseService;
         this.zkpProverService = zkpProverService;
         this.chamberVcService = chamberVcService;
+        this.publicationService = publicationService;
     }
 
     public String getInstitutionId() {
@@ -247,7 +279,7 @@ public class IntegrationAgentService {
      * Kurum imzası paketi kuruma ve işe bağlar.
      */
     private AgentPredicateProof buildPredicateProof(String jobId, String consumerKey, String datasetName, String metric, QuerySpec spec,
-                                                    BigInteger value, String nonce, String publishedCommitment) {
+                                                    BigInteger value, String nonce, String commitment) {
         Map<String, Object> pack = new LinkedHashMap<>();
         BigInteger limit = new BigInteger(spec.threshold());
         if (!AgentZkpProverService.isProvable(value) || !AgentZkpProverService.isProvable(limit)) {
@@ -263,7 +295,7 @@ public class IntegrationAgentService {
             };
             pack.put("status", "PROVEN");
             pack.put("comparator", proved);
-            pack.putAll(zkpProverService.provePredicate(institutionId, datasetName, metric, value, proved, limit, nonce, publishedCommitment));
+            pack.putAll(zkpProverService.provePredicate(institutionId, datasetName, metric, commitment, proved, limit, nonce));
         }
         String plain;
         try {
@@ -291,19 +323,23 @@ public class IntegrationAgentService {
         String metric = requireName(request.targetMetric(), "Sütun adı");
         QuerySpec spec = QuerySpec.of(request.operation(), request.denominatorMetric(), request.outputMode(), request.comparator(), request.thresholdValue());
         // İmza, ZKP ve kurum verisinden önce denetlenir
-        verifyPipelineManifest(request, jobId, consumerKey, datasetName, metric, spec);
+        String publishedField = verifyPipelineManifest(request, jobId, consumerKey, datasetName, metric, spec);
         spec.requirePlan(request.compareValue(), request.semanticsVersion());
         requireDatabase();
 
-        BigInteger value = readMetric(datasetName, metric);
+        // Sonuç yalnızca bu veri setinde yayınlanmış veriden hesaplanır: değişmiş ya da eskimiş yayın reddedilir
+        Map<String, BigInteger> current = currentValues(datasetName, metric, spec);
+        var openings = publicationService.requirePublished(institutionId, datasetName, current,
+                publishedFor(publishedField, 1, 1, new ArrayList<>(current.keySet())));
+        BigInteger value = current.get(metric);
         var zkpProof = prove(jobId, request.nonce(), request.requestedPredicates(), request.schemaName(), datasetName);
 
         int partyId = 1;
         String encrypted = cryptoService.encryptWithRsaOaep(consumerKey, partyId + ":" + spec.localResult(
-                value, spec.isRatio() ? readMetric(datasetName, spec.denominator()) : BigInteger.ONE));
+                value, spec.isRatio() ? current.get(spec.denominator()) : BigInteger.ONE));
         // Oranda sonuç taahhüt edilen değer değildir: bu kanıt yalnızca sütun değeri için çalışır
         AgentPredicateProof predicateProof = spec.isThreshold() && !spec.isRatio() && request.proofNonce() != null && request.proofNonce().matches("\\d{1,24}")
-                ? buildPredicateProof(jobId, consumerKey, datasetName, metric, spec, value, request.proofNonce(), request.publishedCommitment())
+                ? buildPredicateProof(jobId, consumerKey, datasetName, metric, spec, value, request.proofNonce(), openings.get(metric).commitment())
                 : null;
         return new AgentPipelineResponse(
                 institutionId,
@@ -484,37 +520,23 @@ public class IntegrationAgentService {
         spec.requirePlan(init.compareValue(), init.semanticsVersion());
         String datasetName = requireName(init.datasetName(), "Tablo adı");
         String targetMetric = requireName(init.targetMetric(), "Sütun adı");
-        BigInteger value = readMetric(datasetName, targetMetric);
-        BigInteger denominator = spec.isRatio() ? readMetric(datasetName, spec.denominator()) : BigInteger.ZERO;
-
-        // Girdi kontrolü: MPC'ye giren değer, kurumun bu veri setinde yayınladığı taahhüde ait olmalıdır
+        // Her protokolde: girdi, kurumun bu veri setinde yayınladığı veridir (değişmiş ya da eskimiş yayın reddedilir).
+        // Shamir'de ayrıca devre her kurumun girdisini yayınlanmış taahhütle doğrular (girdi kontrolü).
+        Map<String, BigInteger> current = currentValues(datasetName, targetMetric, spec);
+        List<String> columns = new ArrayList<>(current.keySet());
+        if (committedField.isEmpty()) {
+            throw forbidden("İş bildiriminde yayınlanmış taahhütler yok.");
+        }
+        var openings = publicationService.requirePublished(institutionId, datasetName, current,
+                publishedFor(committedField, n, partyId, columns));
+        BigInteger value = current.get(targetMetric);
+        BigInteger denominator = spec.isRatio() ? current.get(spec.denominator()) : BigInteger.ZERO;
         List<BigInteger> salts = List.of();
         List<List<String>> commitments = List.of();
         String inputCheck = "";
-        if (!committedField.isEmpty()) {
-            if (!"malicious-shamir".equals(protocol)) {
-                throw forbidden("Girdi kontrolü yalnızca Shamir protokolünde yapılabilir.");
-            }
-            List<String> columns = spec.isRatio() ? List.of(targetMetric, spec.denominator()) : List.of(targetMetric);
-            try {
-                commitments = SignedStatements.parseCommitments(committedField, n, columns.size());
-            } catch (IllegalArgumentException e) {
-                throw forbidden(e.getMessage());
-            }
-            List<BigInteger> own = List.of(value, denominator);
-            salts = new ArrayList<>();
-            for (int c = 0; c < columns.size(); c++) {
-                var opening = zkpProverService.opening(institutionId, datasetName, columns.get(c));
-                if (!opening.commitment().equals(commitments.get(partyId - 1).get(c))) {
-                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                            institutionId + " bu veri setindeki yayınını yenilemeli: '" + columns.get(c) + "' taahhüdü güncel değil.");
-                }
-                if (!opening.value().equals(own.get(c))) {
-                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                            institutionId + " verisi yayından sonra değişmiş. Kurumun veri setini yeniden yayınlaması gerekir.");
-                }
-                salts.add(opening.salt());
-            }
+        if ("malicious-shamir".equals(protocol)) {
+            commitments = SignedStatements.parseCommitments(committedField, n, columns.size());
+            salts = columns.stream().map(c -> openings.get(c).salt()).toList();
             inputCheck = SignedStatements.inputCheck(committedField);
         }
         var proof = prove(jobId, init.nonce(), init.requestedPredicates(), init.schemaName(), datasetName);
