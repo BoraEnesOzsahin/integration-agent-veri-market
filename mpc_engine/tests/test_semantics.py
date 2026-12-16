@@ -8,6 +8,9 @@ Devrenin gerçek sonuçları test_parties.py ile motor imajında denetlenir.
 import importlib.util
 import json
 import os
+import shutil
+import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -79,6 +82,52 @@ class SemanticsTest(unittest.TestCase):
         with self.assertRaisesRegex(svc.InputRejected, "Taraf 2 girdisi"):
             svc.parse_result("%s 0 1 0" % svc.INPUT_REJECTED_TAG)
         self.assertEqual(42, svc.parse_result("x\n%s42" % svc.RESULT_TAG))
+
+
+class LifecycleTest(unittest.TestCase):
+    """İptal ve süre sınırı: anahtarlar diskte kalmaz, iptal edilen iş yeniden çalışmaz."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.saved = svc.JOBS_DIR
+        svc.JOBS_DIR = self.tmp
+
+    def tearDown(self):
+        svc.JOBS_DIR = self.saved
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        svc.ABORTED.clear()
+
+    def job(self, name, deadline=None):
+        data = os.path.join(self.tmp, name, "Player-Data")
+        os.makedirs(data)
+        open(os.path.join(data, "P0.key"), "w").write("gizli")
+        if deadline is not None:
+            open(os.path.join(self.tmp, name, "deadline"), "w").write(str(int(deadline)))
+        return os.path.join(self.tmp, name)
+
+    def test_abort_deletes_the_job_keys_and_remembers_the_job(self):
+        path = self.job("q-a", time.time() + 300)
+        self.assertFalse(svc.abort_job("q-a"), "çalışan süreç yoktu")
+        self.assertFalse(os.path.exists(path))
+        self.assertTrue(svc.is_aborted("q-a"))
+        self.assertFalse(svc.is_aborted("q-b"))
+        svc.abort_job("q-a")  # tekrarlanabilir
+        with self.assertRaises(ValueError):
+            svc.abort_job("../etc")
+
+    def test_purge_follows_the_deadline(self):
+        past = self.job("q-past", time.time() - 120)
+        future = self.job("q-future", time.time() + 300)
+        unknown = self.job("q-unknown")
+        svc.purge_stale_jobs()
+        self.assertFalse(os.path.exists(past), "süre sınırı geçmiş işin anahtarları silinir")
+        self.assertTrue(os.path.exists(future))
+        self.assertTrue(os.path.exists(unknown), "sınırı yazılmamış yeni klasör bir saat bekler")
+
+    def test_expired_deadline_is_refused(self):
+        with self.assertRaises(svc.JobAborted):
+            svc.seconds_left(time.time() - 1)
+        self.assertGreater(svc.seconds_left(time.time() + 30), 25)
 
 
 if __name__ == "__main__":

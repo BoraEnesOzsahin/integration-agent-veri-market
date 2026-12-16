@@ -85,11 +85,15 @@ public class IntegrationAgentService {
         }
     }
 
+    /** İmzalı iş bildiriminden alınanlar: taahhüt alanı ve işin süre sınırı (epoch sn). */
+    private record JobManifest(String commitments, long deadline) {}
+
     /**
      * Kanonik iş bildirimi: iş|eşik|n|bitiş|1=url,2=url|1=C[/C],2=C[/C]. Taraf adresleri ve girdi kontrolündeki taahhütler
      * yalnızca imzalı bildirimden kabul edilir. Son alan boşsa (iki kurum, halka protokolü) girdi kontrolü yoktur.
+     * Bitiş, işin süre sınırıdır: oturum ve motor çağrıları en geç o anda biter.
      */
-    private String verifyJobManifest(AgentEngineInit init, String jobId) {
+    private JobManifest verifyJobManifest(AgentEngineInit init, String jobId) {
         String manifest = init.jobManifest();
         String sigHex = init.jobManifestSignature();
         if (manifest == null || sigHex == null || manifest.isBlank() || sigHex.isBlank()) {
@@ -117,7 +121,71 @@ public class IntegrationAgentService {
         if (!asked.equals(inManifest)) {
             throw forbidden("peerEndpoints imzalı bildirimle uyuşmuyor.");
         }
-        return f[5];
+        return new JobManifest(f[5], Long.parseLong(f[3]));
+    }
+
+    /** İptal edilen işler, süre sınırlarına kadar hatırlanır: geç gelen hazırlık veya çalıştırma reddedilir. */
+    private final Map<String, Long> abortedJobs = new ConcurrentHashMap<>();
+
+    private static org.springframework.web.server.ResponseStatusException aborted(String jobId) {
+        return new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                "İş " + jobId + " iptal edildi; sonuç üretilmedi.");
+    }
+
+    private boolean isAborted(String jobId) {
+        long now = Instant.now().getEpochSecond();
+        abortedJobs.values().removeIf(until -> until < now);
+        return abortedJobs.containsKey(jobId);
+    }
+
+    /** Süre sınırına kalan saniye; dolduysa iş reddedilir. */
+    private static int secondsLeft(long deadline, String jobId) {
+        long left = deadline - Instant.now().getEpochSecond();
+        if (left <= 0) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "İş " + jobId + " süre sınırını aştı; sonuç üretilmedi.");
+        }
+        return (int) Math.min(left, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Koordinatörün imzalı iptali: abort|iş|geçerlilik. Oturum silinir, motor o işin MP-SPDZ sürecini öldürür ve anahtarlarını siler.
+     * Bilinmeyen veya bitmiş iş için de başarılı döner (tekrarlanabilir).
+     */
+    public Map<String, Object> engineAbort(AgentEngineAbortRequest request) {
+        String jobId = requireName(request == null ? null : request.jobId(), "JobId");
+        String manifest = request.abortManifest();
+        String sigHex = request.abortManifestSignature();
+        if (manifest == null || sigHex == null || manifest.isBlank() || sigHex.isBlank()) {
+            throw forbidden("İmzalı iptal bildirimi zorunlu.");
+        }
+        verifyCoordinatorSignature(manifest, sigHex);
+        String[] f = manifest.split("\\|", -1);
+        long validUntil;
+        try {
+            validUntil = f.length == 3 && f[0].equals("abort") && f[1].equals(jobId) ? Long.parseLong(f[2]) : -1;
+        } catch (NumberFormatException e) {
+            validUntil = -1;
+        }
+        if (validUntil < Instant.now().getEpochSecond()) {
+            throw forbidden("İptal bildirimi istekle uyuşmuyor veya süresi dolmuş.");
+        }
+        abortedJobs.put(jobId, validUntil);
+        boolean hadSession = engineSessions.remove(jobId) != null;
+        boolean engineCleaned = abortEngine(jobId);
+        log.info("[IntegrationAgent - {}] İş {} iptal edildi (oturum: {}, motor: {}).", institutionId, jobId, hadSession, engineCleaned);
+        return Map.of("jobId", jobId, "status", "ABORTED", "sessionRemoved", hadSession, "engineCleaned", engineCleaned);
+    }
+
+    /** Motora iptali iletir; motor kapalıysa bile ajan tarafı temizlenmiş olur. */
+    private boolean abortEngine(String jobId) {
+        try {
+            callEngine("/api/v1/mpc/party-abort", Map.of("jobId", jobId), 10);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("[IntegrationAgent - {}] Motor iş {} iptalini onaylamadı: {}", institutionId, jobId, e.getMessage());
+            return false;
+        }
     }
 
     /** "1=C[/C],2=..." → taraf sırasıyla taahhütler. Her taraf ve her sütun için ondalık bir taahhüt olmalıdır. */
@@ -411,7 +479,11 @@ public class IntegrationAgentService {
         }
         AgentEngineInit init = request.init();
         String jobId = requireName(init.jobId(), "JobId");
-        String committedField = verifyJobManifest(init, jobId);
+        JobManifest jobManifest = verifyJobManifest(init, jobId);
+        String committedField = jobManifest.commitments();
+        if (isAborted(jobId)) {
+            throw aborted(jobId);
+        }
         requireDatabase();
         String protocol = request.protocol();
         if (!"malicious-shamir".equals(protocol) && !"semi2k".equals(protocol)) {
@@ -474,13 +546,20 @@ public class IntegrationAgentService {
         body.put("protocol", protocol);
         putQuery(body, spec);
         body.put("inputCheck", !inputCheck.isEmpty());
-        String certPem = callEngine("/api/v1/mpc/party-prepare", body, 240).path("certPem").asText();
+        body.put("deadline", jobManifest.deadline());
+        String certPem = callEngine("/api/v1/mpc/party-prepare", body, secondsLeft(jobManifest.deadline(), jobId)).path("certPem").asText();
 
         long now = Instant.now().getEpochSecond();
         engineSessions.values().removeIf(s -> s.expiresAtEpochSec() < now);
         engineSessions.put(jobId, new EngineSession(value, newMask(protocol), protocol, partyId, n,
-                init.threshold(), hosts, certPem, now + 600, datasetName, targetMetric, denominator, spec,
+                init.threshold(), hosts, certPem, jobManifest.deadline(), datasetName, targetMetric, denominator, spec,
                 salts, commitments, inputCheck));
+        // Hazırlık sürerken iptal gelmiş olabilir: oturum ve motordaki iş bırakılmaz
+        if (isAborted(jobId)) {
+            engineSessions.remove(jobId);
+            abortEngine(jobId);
+            throw aborted(jobId);
+        }
         return new AgentEnginePrepareResponse(institutionId, partyId, proof, certPem, "PREPARED_FOR_MP_SPDZ");
     }
 
@@ -492,6 +571,9 @@ public class IntegrationAgentService {
         String consumerKey = request.consumerPublicKey();
         if (consumerKey == null || consumerKey.isBlank()) {
             throw new IllegalArgumentException("Tüketici açık anahtarı zorunludur.");
+        }
+        if (isAborted(jobId)) {
+            throw aborted(jobId);
         }
         EngineSession session = engineSessions.remove(jobId);
         if (session == null) {
@@ -522,7 +604,8 @@ public class IntegrationAgentService {
         body.put("hosts", session.hosts());
         body.put("certs", engineCerts);
         body.put("basePort", request.basePort());
-        var result = callEngine("/api/v1/mpc/party-run", body, 200);
+        body.put("deadline", session.expiresAtEpochSec());
+        var result = callEngine("/api/v1/mpc/party-run", body, secondsLeft(session.expiresAtEpochSec(), jobId));
 
         String masked = result.path("maskedResult").isNull() ? null : result.path("maskedResult").asText(null);
         String encrypted = cryptoService.encryptWithRsaOaep(consumerKey, session.partyId() + ":" + session.mask());

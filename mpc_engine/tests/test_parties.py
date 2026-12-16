@@ -143,5 +143,59 @@ check("shamir  bozuk taahhüt", run("malicious-shamir", q, [1, 0, 0], [10, 0, 0]
 q = svc.parse_query(dict(ratio_thr, inputCheck=False))
 check("semi2k  1. taraf eşiği değiştirir", run("semi2k", q, [1, 0], [10, 0], [0, 1000]), "farklı olanlar: 2")
 
+# Yaşam döngüsü: bir taraf hiç gelmezse diğerleri iptalle ya da süre sınırıyla hemen durur, anahtarları silinir.
+# (İptal ve süre sınırı olmasaydı MP-SPDZ eksik tarafı 60 sn bekler, süreç ve anahtarlar kalırdı.)
+import time  # noqa: E402
+
+
+def run_without_party(missing, abort_after=None, deadline_in=None, abort_first=False):
+    q = svc.parse_query({"operation": "SUM", "outputMode": "VALUE", "inputCheck": False})
+    n, binary = 3, svc.find_binary("malicious-shamir")
+    _port[0] += 20
+    job = "t" + uuid.uuid4().hex[:12]
+    ids = ["%s-p%d" % (job, pid) for pid in range(n)]
+    deadline = time.time() + (deadline_in or 600)
+    datas = [svc.job_data_dir(ids[pid], deadline) for pid in range(n)]
+    certs = {pid: svc.prepare_job_cert(datas[pid], pid) for pid in range(n)}
+    svc.ensure_masked_compiled(n, "malicious-shamir", q)
+    if abort_first:
+        for pid in range(n):
+            svc.abort_job(ids[pid])
+    out, ended = [None] * n, [None] * n
+
+    def party(pid):
+        try:
+            out[pid] = svc.run_masked_party(binary, "malicious-shamir", datas[pid], pid, n, 1, 5, 0, 7, q, ["127.0.0.1"] * n,
+                                            certs, _port[0], (), (), int(deadline))
+        except Exception as e:  # noqa: BLE001
+            out[pid] = e
+        ended[pid] = time.time()
+
+    present = [pid for pid in range(n) if pid != missing]
+    threads = [threading.Thread(target=party, args=(pid,)) for pid in present]
+    started = time.time()
+    for t in threads:
+        t.start()
+    if abort_after is not None:
+        time.sleep(abort_after)
+        for pid in present:
+            svc.abort_job(ids[pid])
+    for t in threads:
+        t.join()
+    took = max(ended[pid] for pid in present) - started
+    gone = all(not os.path.exists(os.path.dirname(datas[pid])) for pid in present) if (abort_after is not None or abort_first) else True
+    return [out[pid] for pid in present], took, gone
+
+
+for label, kwargs, limit in [("iptal: 3. taraf gelmedi, 2 sn sonra iptal", dict(missing=2, abort_after=2), 6),
+                             ("süre sınırı: 3. taraf gelmedi, sınır 4 sn", dict(missing=2, deadline_in=4), 8),
+                             ("iptalden sonra gelen çalıştırma", dict(missing=None, abort_first=True), 3)]:
+    got, took, gone = run_without_party(**kwargs)
+    COUNT[0] += 1
+    ok = all(isinstance(g, svc.JobAborted) for g in got) and took < limit and gone
+    print("%-4s %-70s %.1f sn, anahtarlar silindi=%s, %s" % ("OK" if ok else "FAIL", label, took, gone, str(got[0])[:60]))
+    if not ok:
+        FAILS.append(label)
+
 print("\n%d durum, %s" % (COUNT[0], "BAŞARISIZ: %s" % FAILS if FAILS else "hepsi geçti"))
 sys.exit(1 if FAILS else 0)

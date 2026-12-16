@@ -27,6 +27,12 @@ JOBS_DIR = os.environ.get("MP_SPDZ_JOBS_DIR", os.path.join(tempfile.gettempdir()
 BIND_ADDRESS = os.environ.get("MP_SPDZ_BIND", "127.0.0.1")
 PARTY_TIMEOUT = int(os.environ.get("MP_SPDZ_PARTY_TIMEOUT", 180))
 COMPILE_LOCK = threading.Lock()
+# Çalışan taraf süreçleri ve iptal edilen işler: iptal, işin sürecini öldürür; geç gelen hazırlık/çalıştırma reddedilir
+JOBS_LOCK = threading.Lock()
+RUNNING = {}   # jobId -> subprocess.Popen
+ABORTED = {}   # jobId -> hatırlanma bitişi (epoch sn)
+ABORT_MEMORY_SECONDS = 3600
+COMPILE_TIMEOUT = 120
 PROTO_BIN = {"malicious-shamir": "malicious-shamir-party.x", "semi2k": "semi2k-party.x"}
 
 def find_binary(protocol):
@@ -65,17 +71,57 @@ def parse_result(text):
             return int(line.split(RESULT_TAG, 1)[1].strip())
     return None
 
+class JobAborted(Exception):
+    """İş koordinatör tarafından iptal edildi ya da süre sınırını aştı."""
+
+
+def seconds_left(deadline):
+    """İşin süre sınırına kalan saniye; dolduysa JobAborted."""
+    left = int(deadline) - int(time.time())
+    if left <= 0:
+        raise JobAborted("İş süre sınırını aştı; sonuç üretilmedi.")
+    return left
+
+
+def is_aborted(job_id):
+    now = time.time()
+    with JOBS_LOCK:
+        for jid in [j for j, until in ABORTED.items() if until < now]:
+            del ABORTED[jid]
+        return job_id in ABORTED
+
+
+def abort_job(job_id):
+    """İşi iptal eder: süreci öldürür, klasörünü (anahtarlar, girdiler) siler. Tekrarlanabilir."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(job_id)):
+        raise ValueError("Geçersiz jobId")
+    with JOBS_LOCK:
+        ABORTED[job_id] = time.time() + ABORT_MEMORY_SECONDS
+        proc = RUNNING.get(job_id)
+    killed = False
+    if proc is not None and proc.poll() is None:
+        proc.kill()
+        killed = True
+    shutil.rmtree(os.path.join(JOBS_DIR, job_id), ignore_errors=True)
+    return killed
+
+
 class InputRejected(Exception):
     """Bir kurumun MPC girdisi yayınladığı taahhütle ya da imzalanan eşikle uyuşmadı: devre sonucu açmadı."""
 
 
-def job_data_dir(job_id):
+def job_data_dir(job_id, deadline=None):
     """Her iş kendi Player-Data klasöründe çalışır: anahtarlar ve girdiler işler arasında karışmaz.
-    MP-SPDZ, Player-Data ve Programs yollarını çalışma dizinine göre arar."""
+    MP-SPDZ, Player-Data ve Programs yollarını çalışma dizinine göre arar. Süre sınırı klasöre yazılır: sınır geçince
+    klasör (iş anahtarları dahil) temizlikte silinir."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(job_id)):
         raise ValueError("Geçersiz jobId")
     purge_stale_jobs()
     job_dir = os.path.join(JOBS_DIR, job_id)
+    if deadline is not None:
+        os.makedirs(job_dir, mode=0o700, exist_ok=True)
+        with open(os.path.join(job_dir, "deadline"), "w") as fh:
+            fh.write(str(int(deadline)))
     data = os.path.join(job_dir, "Player-Data")
     os.makedirs(data, mode=0o700, exist_ok=True)
     programs = os.path.join(job_dir, "Programs")
@@ -83,19 +129,24 @@ def job_data_dir(job_id):
         os.symlink(os.path.join(MPSPDZ_HOME, "Programs"), programs)
     return data
 
-def purge_stale_jobs(max_age_seconds=3600):
-    """Yarım kalan işlerin anahtar ve girdilerini diskte bırakma.
-    Eşzamanlı işler kendi klasörlerini bu tarama sırasında silebilir: kaybolan klasör atlanır, başka işi bozmaz."""
+def purge_stale_jobs(max_age_seconds=3600, grace_seconds=60):
+    """Yarım kalan işlerin anahtar ve girdilerini diskte bırakma: süre sınırı geçmiş (ya da sınırı yazılmamış ve bir saatten
+    eski) klasörler silinir. Eşzamanlı işler kendi klasörlerini bu tarama sırasında silebilir: kaybolan klasör atlanır."""
     try:
         names = os.listdir(JOBS_DIR)
     except FileNotFoundError:
         return
+    now = time.time()
     for name in names:
         path = os.path.join(JOBS_DIR, name)
         try:
-            stale = time.time() - os.path.getmtime(path) > max_age_seconds
-        except FileNotFoundError:
-            continue
+            with open(os.path.join(path, "deadline")) as fh:
+                stale = int(fh.read().strip()) + grace_seconds < now
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            try:
+                stale = now - os.path.getmtime(path) > max_age_seconds
+            except FileNotFoundError:
+                continue
         if stale:
             shutil.rmtree(path, ignore_errors=True)
 
@@ -312,7 +363,7 @@ def comparison_bits(q, n):
     return bits
 
 
-def ensure_masked_compiled(n, protocol, q):
+def ensure_masked_compiled(n, protocol, q, timeout=COMPILE_TIMEOUT):
     ring = is_ring_protocol(protocol)
     if q["inputCheck"] and ring:
         raise ValueError("Girdi kontrolü halka protokolünde yapılamaz.")
@@ -335,7 +386,7 @@ def ensure_masked_compiled(n, protocol, q):
         with open(src, "w") as fh:
             fh.write(source)
         p = subprocess.run([sys.executable, os.path.join(MPSPDZ_HOME, "compile.py")] + field_args + [name],
-                           cwd=MPSPDZ_HOME, capture_output=True, text=True, timeout=120)
+                           cwd=MPSPDZ_HOME, capture_output=True, text=True, timeout=min(COMPILE_TIMEOUT, timeout))
     if p.returncode != 0:
         raise RuntimeError("Devre derlenemedi: " + (p.stderr or p.stdout)[-800:])
     return name
@@ -354,10 +405,14 @@ def big_limbs(v):
 
 
 def run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator, mask, q, hosts, certs, base_port,
-                     salts=(), commitments=()):
+                     salts=(), commitments=(), deadline=None):
     ring = is_ring_protocol(protocol)
-    name = ensure_masked_compiled(n, protocol, q)
     job_dir = os.path.dirname(data)
+    job_id = os.path.basename(job_dir)
+    if is_aborted(job_id):
+        raise JobAborted("İş iptal edildi; sonuç üretilmedi.")
+    timeout = PARTY_TIMEOUT if deadline is None else min(PARTY_TIMEOUT, seconds_left(deadline))
+    name = ensure_masked_compiled(n, protocol, q, timeout)
     for i, pem in certs.items():
         if i != pid:
             with open(os.path.join(data, "P%d.pem" % i), "w") as fh:
@@ -394,10 +449,27 @@ def run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator
         cmd += ["-R", str(ring_bits(q))]
     else:
         cmd += ["-T", str(corrupt), "-P", str(field_prime(q))]
-    p = subprocess.run(cmd + [name], cwd=job_dir, capture_output=True, text=True, timeout=PARTY_TIMEOUT)
-    if p.returncode != 0:
-        raise RuntimeError("party %d hata: %s" % (pid, (p.stderr or p.stdout)[-600:]))
-    return parse_result(p.stdout + "\n" + p.stderr)
+    # Süreç iptal edilebilir: kayıtlıyken gelen iptal onu öldürür; kayıttan hemen önce gelen iptal burada yakalanır
+    proc = subprocess.Popen(cmd + [name], cwd=job_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    with JOBS_LOCK:
+        RUNNING[job_id] = proc
+        if job_id in ABORTED:
+            proc.kill()
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise JobAborted("Taraf %d süre sınırında bitmedi; sonuç üretilmedi." % pid)
+    finally:
+        with JOBS_LOCK:
+            RUNNING.pop(job_id, None)
+    if is_aborted(job_id):
+        raise JobAborted("İş iptal edildi; sonuç üretilmedi.")
+    if proc.returncode != 0:
+        raise RuntimeError("party %d hata: %s" % (pid, (stderr or stdout)[-600:]))
+    return parse_result(stdout + "\n" + stderr)
 
 class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
 
@@ -419,6 +491,8 @@ class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
             self.handle_party_prepare(body)
         elif path == "/api/v1/mpc/party-run":
             self.handle_party_run(body)
+        elif path == "/api/v1/mpc/party-abort":
+            self.handle_party_abort(body)
         else:
             self._json(404, {"error": "Endpoint not found"})
 
@@ -431,10 +505,20 @@ class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
             pid, n = int(body["partyId"]), int(body["numParties"])
             if not 0 <= pid < n:
                 raise ValueError("partyId aralık dışında")
-            data = job_data_dir(body["jobId"])
+            job_id, deadline = body["jobId"], int(body["deadline"])
+            if is_aborted(job_id):
+                raise JobAborted("İş iptal edildi; sonuç üretilmedi.")
+            left = seconds_left(deadline)
+            data = job_data_dir(job_id, deadline)
             cert = prepare_job_cert(data, pid)
-            ensure_masked_compiled(n, protocol, parse_query(body))
+            ensure_masked_compiled(n, protocol, parse_query(body), left)
+            # Derleme sürerken iptal gelmiş olabilir: anahtarlar bırakılmaz
+            if is_aborted(job_id):
+                shutil.rmtree(os.path.dirname(data), ignore_errors=True)
+                raise JobAborted("İş iptal edildi; sonuç üretilmedi.")
             self._json(200, {"success": True, "partyId": pid, "certPem": cert})
+        except JobAborted as e:
+            self._json(409, {"success": False, "code": "ABORTED", "error": str(e)})
         except (KeyError, ValueError) as e:
             self._json(400, {"success": False, "error": "Geçersiz istek: %s" % e})
         except Exception as e:
@@ -461,9 +545,15 @@ class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
             salts = [int(x) for x in body.get("salts", [])]
             commitments = [[int(x) for x in party] for party in body.get("commitments", [])]
             base_port = int(body["basePort"])
+            deadline = int(body["deadline"])
+            if is_aborted(body["jobId"]):
+                raise JobAborted("İş iptal edildi; sonuç üretilmedi.")
+            seconds_left(deadline)
             data = job_data_dir(body["jobId"])
             if not os.path.isfile(os.path.join(data, "P%d.key" % pid)):
                 raise ValueError("Bu iş için party-prepare çağrılmamış")
+        except JobAborted as e:
+            return self._json(409, {"success": False, "code": "ABORTED", "error": str(e)})
         except (KeyError, ValueError) as e:
             return self._json(400, {"success": False, "error": "Geçersiz istek: %s" % e})
         except Exception as e:
@@ -471,14 +561,24 @@ class MpSpdzHandler(http.server.BaseHTTPRequestHandler):
             return self._json(500, {"success": False, "error": str(e)})
         try:
             out = run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator, mask, q, hosts, certs, base_port,
-                                   salts, commitments)
+                                   salts, commitments, deadline)
             self._json(200, {"success": True, "partyId": pid, "maskedResult": None if out is None else str(out)})
+        except JobAborted as e:
+            self._json(409, {"success": False, "code": "ABORTED", "error": str(e)})
         except InputRejected as e:
             self._json(409, {"success": False, "code": "INPUT_REJECTED", "error": str(e)})
         except Exception as e:
             self._json(500, {"success": False, "error": str(e)})
         finally:
             shutil.rmtree(os.path.dirname(data), ignore_errors=True)
+
+    def handle_party_abort(self, body):
+        """İptal: işin süreci öldürülür, klasörü silinir. Yalnızca aynı makinedeki ajan çağırır (koordinatör imzasını o denetler)."""
+        try:
+            killed = abort_job(body["jobId"])
+            self._json(200, {"success": True, "killed": killed})
+        except (KeyError, ValueError) as e:
+            self._json(400, {"success": False, "error": "Geçersiz istek: %s" % e})
 
     def _json(self, status, obj):
         self.send_response(status)

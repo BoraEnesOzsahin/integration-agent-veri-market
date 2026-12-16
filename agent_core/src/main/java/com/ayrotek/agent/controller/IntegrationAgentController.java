@@ -67,6 +67,12 @@ public class IntegrationAgentController {
         return ResponseEntity.ok(agentService.engineRun(request));
     }
 
+    /** İşi iptal eder: oturum silinir, motor o işin sürecini öldürür ve anahtarlarını siler. Koordinatör imzası zorunludur. */
+    @PostMapping("/mpc/engine/abort")
+    public ResponseEntity<Map<String, Object>> engineAbort(@RequestBody AgentEngineAbortRequest request) {
+        return ResponseEntity.ok(agentService.engineAbort(request));
+    }
+
     /** Sonuç imzalarını doğrulayan kurum anahtarı; yönetici onayında karşılaştırılabilir. */
     @GetMapping("/mpc/attestation-key")
     public ResponseEntity<Map<String, String>> attestationKey() {
@@ -249,6 +255,13 @@ public class IntegrationAgentController {
             /** Kanonik: jobId|protokol|eşik|basePort|tüketiciAnahtarSHA256|1=sertSHA256,2=sertSHA256 */
             @JsonProperty("runManifest") String runManifest,
             @JsonProperty("runManifestSignature") String runManifestSignature
+    ) {}
+
+    /** Koordinatörün imzalı iptali: abort|iş|geçerlilikEpochSn. */
+    public record AgentEngineAbortRequest(
+            @JsonProperty("jobId") String jobId,
+            @JsonProperty("abortManifest") String abortManifest,
+            @JsonProperty("abortManifestSignature") String abortManifestSignature
     ) {}
 
     public record AgentEngineRunResponse(
