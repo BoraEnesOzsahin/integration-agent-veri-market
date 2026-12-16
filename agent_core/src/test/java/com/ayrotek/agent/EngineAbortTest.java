@@ -60,7 +60,7 @@ class EngineAbortTest {
 
     @Test
     void signedAbortIsAcceptedAndBlocksALatePrepare() throws Exception {
-        String manifest = "abort|q-1|" + (Instant.now().getEpochSecond() + 120);
+        String manifest = "abort1|q-1|" + (Instant.now().getEpochSecond() + 120);
         mockMvc.perform(post("/api/v1/agent/mpc/engine/abort").contentType(MediaType.APPLICATION_JSON)
                         .content(abortBody("q-1", manifest, sign(manifest))))
                 .andExpect(status().isOk())
@@ -73,7 +73,7 @@ class EngineAbortTest {
 
         // İptalden sonra gelen hazırlık, imzası geçerli olsa da reddedilir
         long deadline = Instant.now().getEpochSecond() + 120;
-        String jobManifest = "q-1|2|2|" + deadline + "|1=http://a:8083,2=http://b:8083|";
+        String jobManifest = "job1|q-1|2|2|" + deadline + "|1=http://a:8083,2=http://b:8083|";
         String prepare = "{\"protocol\":\"semi2k\",\"init\":{\"jobId\":\"q-1\",\"partyId\":1,\"threshold\":2,\"totalParties\":2,"
                 + "\"datasetName\":\"t\",\"targetMetric\":\"m\",\"peerEndpoints\":{\"1\":\"http://a:8083\",\"2\":\"http://b:8083\"},"
                 + "\"jobManifest\":\"" + jobManifest + "\",\"jobManifestSignature\":\"" + sign(jobManifest) + "\"}}";
@@ -85,7 +85,7 @@ class EngineAbortTest {
     @Test
     void unsignedTamperedOrExpiredAbortsAreRejected() throws Exception {
         long later = Instant.now().getEpochSecond() + 120;
-        String manifest = "abort|q-2|" + later;
+        String manifest = "abort1|q-2|" + later;
         mockMvc.perform(post("/api/v1/agent/mpc/engine/abort").contentType(MediaType.APPLICATION_JSON)
                         .content(abortBody("q-2", manifest, "")))
                 .andExpect(status().isForbidden());
@@ -93,11 +93,11 @@ class EngineAbortTest {
         mockMvc.perform(post("/api/v1/agent/mpc/engine/abort").contentType(MediaType.APPLICATION_JSON)
                         .content(abortBody("q-3", manifest, sign(manifest))))
                 .andExpect(status().isForbidden());
-        String tampered = "abort|q-2|" + (later + 1);
+        String tampered = "abort1|q-2|" + (later + 1);
         mockMvc.perform(post("/api/v1/agent/mpc/engine/abort").contentType(MediaType.APPLICATION_JSON)
                         .content(abortBody("q-2", tampered, sign(manifest))))
                 .andExpect(status().isForbidden());
-        String expired = "abort|q-2|" + (Instant.now().getEpochSecond() - 1);
+        String expired = "abort1|q-2|" + (Instant.now().getEpochSecond() - 1);
         mockMvc.perform(post("/api/v1/agent/mpc/engine/abort").contentType(MediaType.APPLICATION_JSON)
                         .content(abortBody("q-2", expired, sign(expired))))
                 .andExpect(status().isForbidden());

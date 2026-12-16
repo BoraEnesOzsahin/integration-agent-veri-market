@@ -101,7 +101,7 @@ public class NodeManagerService {
             long timestamp = System.currentTimeMillis();
             regBody.put("publicKeyHex", identity.publicKeyHex());
             regBody.put("timestamp", String.valueOf(timestamp));
-            regBody.put("signature", identity.sign(String.join("|", "node-register", "v1", nodeId, nodeName, agentUrl, managerUrl, supportedDatasets, String.valueOf(timestamp))));
+            regBody.put("signature", identity.sign(SignedStatements.nodeRegister(nodeId, nodeName, agentUrl, managerUrl, supportedDatasets, timestamp)));
             String jsonPayload = objectMapper.writeValueAsString(regBody);
 
             HttpRequest req = HttpRequest.newBuilder()
@@ -153,7 +153,7 @@ public class NodeManagerService {
         try {
             long timestamp = System.currentTimeMillis();
             Map<String, String> hbBody = Map.of("nodeId", nodeId, "timestamp", String.valueOf(timestamp),
-                    "signature", identity.sign(String.join("|", "node-heartbeat", "v1", nodeId, String.valueOf(timestamp))));
+                    "signature", identity.sign(SignedStatements.nodeHeartbeat(nodeId, timestamp)));
             String jsonPayload = objectMapper.writeValueAsString(hbBody);
 
             HttpRequest req = HttpRequest.newBuilder()

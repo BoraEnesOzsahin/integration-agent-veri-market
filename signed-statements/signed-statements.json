@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "description": "Every signed statement in Veri Marketi: field order and exact canonical string. Fields are joined with '|', so no field may contain '|'. Coordinator-signed statements start with their type and version. Each implementation must produce these strings exactly and reject the 'rejected' ones.",
+  "statements": {
+    "job": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "fields": [
+        "job1",
+        "jobId",
+        "reconstructionThreshold",
+        "parties",
+        "deadline",
+        "peers",
+        "commitments"
+      ],
+      "example": {
+        "jobId": "q-1f2e",
+        "reconstructionThreshold": 2,
+        "parties": 3,
+        "deadline": 1781000000,
+        "peers": {
+          "1": "http://10.0.0.1:8083",
+          "2": "http://10.0.0.2:8083",
+          "3": "http://10.0.0.3:8083"
+        },
+        "commitments": [
+          [
+            "1111",
+            "1112"
+          ],
+          [
+            "2221",
+            "2222"
+          ],
+          [
+            "3331",
+            "3332"
+          ]
+        ]
+      },
+      "canonical": "job1|q-1f2e|2|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083|1=1111/1112,2=2221/2222,3=3331/3332"
+    },
+    "jobRing": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "note": "2 institutions: no commitments (empty last field)",
+      "example": {
+        "jobId": "q-2b",
+        "reconstructionThreshold": 2,
+        "parties": 2,
+        "deadline": 1781000000,
+        "peers": {
+          "1": "http://10.0.0.1:8083",
+          "2": "http://10.0.0.2:8083"
+        },
+        "commitments": []
+      },
+      "canonical": "job1|q-2b|2|2|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083|"
+    },
+    "run": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "fields": [
+        "run1",
+        "jobId",
+        "engineProtocol",
+        "reconstructionThreshold",
+        "basePort",
+        "sha256(consumerPublicKey)",
+        "certHashes"
+      ],
+      "example": {
+        "jobId": "q-1f2e",
+        "engineProtocol": "malicious-shamir",
+        "reconstructionThreshold": 2,
+        "basePort": 14040,
+        "consumerPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+        "certs": {
+          "1": "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n",
+          "2": "cert-2",
+          "3": "cert-3"
+        }
+      },
+      "canonical": "run1|q-1f2e|malicious-shamir|2|14040|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|1=2109a45d8cb287a0579ce7de40f91b9b45e90c6cd4e2ff0f9f9094cf6860785c,2=2b5987515f55a2d05b10288d1e53a0c53a97ce4447011d0a9a098153e82077f1,3=59de1a14016a976a890b7261d2f73320785ef793197fa13fd8f6f63be8fdec32"
+    },
+    "pipe": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "fields": [
+        "pipe1",
+        "jobId",
+        "deadline",
+        "sha256(consumerPublicKey)",
+        "datasetName",
+        "targetMetric",
+        "denominatorMetric",
+        "operation",
+        "outputMode",
+        "comparator",
+        "thresholdValue"
+      ],
+      "example": {
+        "jobId": "q-9",
+        "deadline": 1781000000,
+        "consumerPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+        "datasetName": "kar_analizi",
+        "targetMetric": "kar",
+        "denominatorMetric": "gelir",
+        "operation": "RATIO",
+        "outputMode": "THRESHOLD",
+        "comparator": ">=",
+        "thresholdValue": "0.1"
+      },
+      "canonical": "pipe1|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1"
+    },
+    "abort": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "fields": [
+        "abort1",
+        "jobId",
+        "validUntil"
+      ],
+      "example": {
+        "jobId": "q-1f2e",
+        "validUntil": 1781000120
+      },
+      "canonical": "abort1|q-1f2e|1781000120"
+    },
+    "attestation": {
+      "signer": "institution",
+      "readBy": "browser",
+      "fields": [
+        "v4",
+        "institution",
+        "jobId",
+        "partyId",
+        "parties",
+        "reconstructionThreshold",
+        "protocol",
+        "datasetName",
+        "targetMetric",
+        "denominatorMetric",
+        "operation",
+        "outputMode",
+        "comparator",
+        "thresholdValue",
+        "compareValue",
+        "semanticsVersion",
+        "sha256(consumerPublicKey)",
+        "sha256(encryptedMask)",
+        "maskedResult",
+        "inputCheck"
+      ],
+      "example": {
+        "institution": "Kurum_A",
+        "jobId": "q-1f2e",
+        "partyId": 1,
+        "parties": 3,
+        "reconstructionThreshold": 2,
+        "protocol": "malicious-shamir",
+        "datasetName": "kar_analizi",
+        "targetMetric": "kar",
+        "denominatorMetric": "gelir",
+        "operation": "RATIO",
+        "outputMode": "THRESHOLD",
+        "comparator": ">=",
+        "thresholdValue": "0.1",
+        "compareValue": "1000",
+        "semanticsVersion": "qs1",
+        "consumerPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
+        "encryptedMask": "ZW5jcnlwdGVk",
+        "maskedResult": "123456789",
+        "inputCheck": "poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
+      },
+      "canonical": "v4|Kurum_A|q-1f2e|1|3|2|malicious-shamir|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000|qs1|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|260b36c264af21ae688b487385d7638b18d4f95eaf6abfdd0eb9e8af614d0026|123456789|poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
+    },
+    "zkpProof": {
+      "signer": "institution",
+      "readBy": "browser",
+      "fields": [
+        "zkpproof",
+        "v1",
+        "institution",
+        "jobId",
+        "sha256(proofPackage)"
+      ],
+      "example": {
+        "institution": "Kurum_A",
+        "jobId": "q-9",
+        "proofPackage": "{\"status\":\"PROVEN\"}"
+      },
+      "canonical": "zkpproof|v1|Kurum_A|q-9|558c315024b2ea0da8d111614229cad94fa24261f61bdb5bd2312ab9a8c43b66"
+    },
+    "nodeRegister": {
+      "signer": "node",
+      "readBy": "coordinator",
+      "fields": [
+        "node-register",
+        "v1",
+        "nodeId",
+        "institutionName",
+        "agentUrl",
+        "managerUrl",
+        "supportedDatasets",
+        "timestamp"
+      ],
+      "example": {
+        "nodeId": "N-1",
+        "institutionName": "Kurum A",
+        "agentUrl": "http://10.0.0.1:8083",
+        "managerUrl": "http://10.0.0.1:8093",
+        "supportedDatasets": "kar_analizi,satis",
+        "timestamp": 1781000000123
+      },
+      "canonical": "node-register|v1|N-1|Kurum A|http://10.0.0.1:8083|http://10.0.0.1:8093|kar_analizi,satis|1781000000123"
+    },
+    "nodeHeartbeat": {
+      "signer": "node",
+      "readBy": "coordinator",
+      "fields": [
+        "node-heartbeat",
+        "v1",
+        "nodeId",
+        "timestamp"
+      ],
+      "example": {
+        "nodeId": "N-1",
+        "timestamp": 1781000000123
+      },
+      "canonical": "node-heartbeat|v1|N-1|1781000000123"
+    }
+  },
+  "inputCheck": {
+    "description": "Attestation inputCheck field: 'poseidon:' + sha256(commitments field) from the job manifest; empty without input check.",
+    "commitments": [
+      [
+        "1111",
+        "1112"
+      ],
+      [
+        "2221",
+        "2222"
+      ],
+      [
+        "3331",
+        "3332"
+      ]
+    ],
+    "field": "1=1111/1112,2=2221/2222,3=3331/3332",
+    "value": "poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
+  },
+  "rejected": [
+    {
+      "statement": "job",
+      "canonical": "q-1f2e|2|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083|1=1111/1112,2=2221/2222,3=3331/3332",
+      "why": "untagged (old format)"
+    },
+    {
+      "statement": "job",
+      "canonical": "run1|q-1f2e|malicious-shamir|2|14040|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|1=2109a45d8cb287a0579ce7de40f91b9b45e90c6cd4e2ff0f9f9094cf6860785c,2=2b5987515f55a2d05b10288d1e53a0c53a97ce4447011d0a9a098153e82077f1,3=59de1a14016a976a890b7261d2f73320785ef793197fa13fd8f6f63be8fdec32",
+      "why": "another statement type"
+    },
+    {
+      "statement": "job",
+      "canonical": "job1|q-1f2e|2|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083",
+      "why": "missing field"
+    },
+    {
+      "statement": "job",
+      "canonical": "job1|q-1f2e|two|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083|1=1111/1112,2=2221/2222,3=3331/3332",
+      "why": "non-numeric threshold"
+    },
+    {
+      "statement": "job",
+      "canonical": "job1|q-1f2e|2|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083|1=1111/1112,2=2221/x,3=3331/3332",
+      "why": "non-decimal commitment"
+    },
+    {
+      "statement": "job",
+      "canonical": "job1|q-1f2e|2|3|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083,3=http://10.0.0.3:8083|1=1111/1112,3=3331/3332",
+      "why": "party without commitments"
+    },
+    {
+      "statement": "abort",
+      "canonical": "abort|q-1f2e|1781000120",
+      "why": "untagged version"
+    },
+    {
+      "statement": "abort",
+      "canonical": "abort1|q-1f2e",
+      "why": "missing field"
+    },
+    {
+      "statement": "attestation",
+      "canonical": "v3|Kurum_A|q-1f2e|1|3|2|malicious-shamir|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881|1|",
+      "why": "old attestation version"
+    }
+  ],
+  "unencodable": [
+    {
+      "statement": "nodeRegister",
+      "field": "institutionName",
+      "value": "Kurum A|http://evil",
+      "why": "separator inside a field would shift the signed fields"
+    },
+    {
+      "statement": "pipe",
+      "field": "datasetName",
+      "value": "kar|analizi",
+      "why": "separator inside a field"
+    }
+  ]
+}

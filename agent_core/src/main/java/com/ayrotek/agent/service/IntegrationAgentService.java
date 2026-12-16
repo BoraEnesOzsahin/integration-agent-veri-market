@@ -66,16 +66,16 @@ public class IntegrationAgentService {
             throw forbidden("İmzalı sorgu bildirimi zorunlu.");
         }
         verifyCoordinatorSignature(manifest, sigHex);
-        String[] f = manifest.split("\\|", -1);
         long now = Instant.now().getEpochSecond();
         long expires;
+        String expected;
         try {
-            expires = f.length == 11 ? Long.parseLong(f[2]) : -1;
-        } catch (NumberFormatException e) {
-            expires = -1;
+            expires = SignedStatements.pipeDeadline(manifest);
+            expected = SignedStatements.pipe(jobId, expires, consumerKey, datasetName, metric, spec.denominator(), spec.operation(),
+                    spec.output(), spec.comparator(), spec.threshold());
+        } catch (IllegalArgumentException e) {
+            throw forbidden("Sorgu bildirimi istekle uyuşmuyor veya süresi dolmuş.");
         }
-        String expected = String.join("|", "pipe1", jobId, f.length == 11 ? f[2] : "", cryptoService.sha256Hex(consumerKey),
-                datasetName, metric, spec.denominator(), spec.operation(), spec.output(), spec.comparator(), spec.threshold());
         if (expires < now || !expected.equals(manifest)) {
             throw forbidden("Sorgu bildirimi istekle uyuşmuyor veya süresi dolmuş.");
         }
@@ -89,8 +89,8 @@ public class IntegrationAgentService {
     private record JobManifest(String commitments, long deadline) {}
 
     /**
-     * Kanonik iş bildirimi: iş|eşik|n|bitiş|1=url,2=url|1=C[/C],2=C[/C]. Taraf adresleri ve girdi kontrolündeki taahhütler
-     * yalnızca imzalı bildirimden kabul edilir. Son alan boşsa (iki kurum, halka protokolü) girdi kontrolü yoktur.
+     * İş bildirimi (job1|iş|eşik|n|bitiş|taraflar|taahhütler). Taraf adresleri ve girdi kontrolündeki taahhütler yalnızca
+     * imzalı bildirimden kabul edilir. Taahhüt alanı boşsa (iki kurum, halka protokolü) girdi kontrolü yoktur.
      * Bitiş, işin süre sınırıdır: oturum ve motor çağrıları en geç o anda biter.
      */
     private JobManifest verifyJobManifest(AgentEngineInit init, String jobId) {
@@ -100,28 +100,26 @@ public class IntegrationAgentService {
             throw forbidden("İmzalı iş bildirimi (jobManifest) zorunlu.");
         }
         verifyCoordinatorSignature(manifest, sigHex);
-        String[] f = manifest.split("\\|", -1);
-        if (f.length != 6 || !f[0].equals(jobId)
-                || Integer.parseInt(f[1]) != init.threshold() || Integer.parseInt(f[2]) != init.totalParties()) {
+        SignedStatements.Job job;
+        try {
+            job = SignedStatements.parseJob(manifest);
+        } catch (IllegalArgumentException e) {
+            throw forbidden("İş bildirimi bozuk: " + e.getMessage());
+        }
+        if (!job.jobId().equals(jobId) || job.reconstructionThreshold() != init.threshold() || job.parties() != init.totalParties()) {
             throw forbidden("İş bildirimi istekle uyuşmuyor (jobId/eşik/n).");
         }
-        if (Long.parseLong(f[3]) < Instant.now().getEpochSecond()) {
+        if (job.deadline() < Instant.now().getEpochSecond()) {
             throw forbidden("İş bildirimi süresi dolmuş.");
-        }
-        Map<Integer, String> inManifest = new HashMap<>();
-        for (String kv : f[4].split(",")) {
-            if (kv.isBlank()) continue;
-            String[] part = kv.split("=", 2);
-            inManifest.put(Integer.parseInt(part[0]), part[1]);
         }
         Map<Integer, String> asked = new HashMap<>();
         if (init.peerEndpoints() != null) {
             init.peerEndpoints().forEach((k, v) -> asked.put(k, v.replaceAll("/+$", "")));
         }
-        if (!asked.equals(inManifest)) {
+        if (!asked.equals(job.peers())) {
             throw forbidden("peerEndpoints imzalı bildirimle uyuşmuyor.");
         }
-        return new JobManifest(f[5], Long.parseLong(f[3]));
+        return new JobManifest(job.commitments(), job.deadline());
     }
 
     /** İptal edilen işler, süre sınırlarına kadar hatırlanır: geç gelen hazırlık veya çalıştırma reddedilir. */
@@ -149,7 +147,7 @@ public class IntegrationAgentService {
     }
 
     /**
-     * Koordinatörün imzalı iptali: abort|iş|geçerlilik. Oturum silinir, motor o işin MP-SPDZ sürecini öldürür ve anahtarlarını siler.
+     * Koordinatörün imzalı iptali: abort1|iş|geçerlilik. Oturum silinir, motor o işin MP-SPDZ sürecini öldürür ve anahtarlarını siler.
      * Bilinmeyen veya bitmiş iş için de başarılı döner (tekrarlanabilir).
      */
     public Map<String, Object> engineAbort(AgentEngineAbortRequest request) {
@@ -160,11 +158,10 @@ public class IntegrationAgentService {
             throw forbidden("İmzalı iptal bildirimi zorunlu.");
         }
         verifyCoordinatorSignature(manifest, sigHex);
-        String[] f = manifest.split("\\|", -1);
         long validUntil;
         try {
-            validUntil = f.length == 3 && f[0].equals("abort") && f[1].equals(jobId) ? Long.parseLong(f[2]) : -1;
-        } catch (NumberFormatException e) {
+            validUntil = SignedStatements.parseAbort(manifest, jobId);
+        } catch (IllegalArgumentException e) {
             validUntil = -1;
         }
         if (validUntil < Instant.now().getEpochSecond()) {
@@ -188,26 +185,6 @@ public class IntegrationAgentService {
         }
     }
 
-    /** "1=C[/C],2=..." → taraf sırasıyla taahhütler. Her taraf ve her sütun için ondalık bir taahhüt olmalıdır. */
-    static List<List<String>> parseCommitments(String field, int n, int columns) {
-        Map<Integer, List<String>> byParty = new HashMap<>();
-        for (String kv : field.split(",")) {
-            String[] part = kv.split("=", 2);
-            List<String> values = List.of(part.length == 2 ? part[1].split("/", -1) : new String[0]);
-            if (part.length != 2 || values.size() != columns || values.stream().anyMatch(v -> !v.matches("\\d{1,80}"))) {
-                throw forbidden("İş bildirimindeki taahhüt listesi bozuk.");
-            }
-            byParty.put(Integer.parseInt(part[0]), values);
-        }
-        List<List<String>> ordered = new ArrayList<>();
-        for (int i = 1; i <= n; i++) {
-            if (!byParty.containsKey(i)) {
-                throw forbidden("İş bildiriminde taraf " + i + " için taahhüt yok.");
-            }
-            ordered.add(byParty.get(i));
-        }
-        return ordered;
-    }
 
     private void verifyCoordinatorSignature(String payload, String sigHex) {
         try {
@@ -295,7 +272,7 @@ public class IntegrationAgentService {
             throw new IllegalStateException("Kanıt paketi hazırlanamadı.", e);
         }
         var sealed = cryptoService.sealForConsumer(consumerKey, plain);
-        String signature = chamberVcService.signAttestation(String.join("|", "zkpproof", "v1", institutionId, jobId, cryptoService.sha256Hex(plain)));
+        String signature = chamberVcService.signAttestation(SignedStatements.zkpProof(institutionId, jobId, plain));
         return new AgentPredicateProof(sealed.wrappedKey(), sealed.iv(), sealed.ciphertext(), signature);
     }
 
@@ -456,11 +433,10 @@ public class IntegrationAgentService {
     private AgentAttestation attest(String jobId, int partyId, int totalParties, int threshold, String protocol,
                                     String datasetName, String targetMetric, QuerySpec spec, String consumerKey, String encrypted, String masked,
                                     String inputCheck) {
-        String payload = String.join("|", "v4", institutionId, jobId, String.valueOf(partyId), String.valueOf(totalParties),
-                String.valueOf(threshold), protocol, datasetName, targetMetric, spec.denominator(), spec.operation(), spec.output(),
-                spec.comparator(), spec.threshold(), spec.isThreshold() ? spec.compareValue() : "", QuerySemantics.VERSION,
-                cryptoService.sha256Hex(consumerKey),
-                cryptoService.sha256Hex(encrypted), masked != null ? masked : "", inputCheck);
+        String payload = SignedStatements.attestation(institutionId, jobId, partyId, totalParties, threshold, protocol, datasetName,
+                targetMetric, spec.denominator(), spec.operation(), spec.output(), spec.comparator(), spec.threshold(),
+                spec.isThreshold() ? spec.compareValue() : "", QuerySemantics.VERSION, consumerKey, encrypted,
+                masked != null ? masked : "", inputCheck);
         return new AgentAttestation(payload, chamberVcService.signAttestation(payload));
     }
 
@@ -520,7 +496,11 @@ public class IntegrationAgentService {
                 throw forbidden("Girdi kontrolü yalnızca Shamir protokolünde yapılabilir.");
             }
             List<String> columns = spec.isRatio() ? List.of(targetMetric, spec.denominator()) : List.of(targetMetric);
-            commitments = parseCommitments(committedField, n, columns.size());
+            try {
+                commitments = SignedStatements.parseCommitments(committedField, n, columns.size());
+            } catch (IllegalArgumentException e) {
+                throw forbidden(e.getMessage());
+            }
             List<BigInteger> own = List.of(value, denominator);
             salts = new ArrayList<>();
             for (int c = 0; c < columns.size(); c++) {
@@ -535,7 +515,7 @@ public class IntegrationAgentService {
                 }
                 salts.add(opening.salt());
             }
-            inputCheck = "poseidon:" + cryptoService.sha256Hex(committedField);
+            inputCheck = SignedStatements.inputCheck(committedField);
         }
         var proof = prove(jobId, init.nonce(), init.requestedPredicates(), init.schemaName(), datasetName);
 
@@ -635,14 +615,14 @@ public class IntegrationAgentService {
                     org.springframework.http.HttpStatus.FORBIDDEN, "İmzalı çalışma bildirimi (runManifest) zorunlu.");
         }
         verifyCoordinatorSignature(manifest, sigHex);
-        StringBuilder certHashes = new StringBuilder();
-        new java.util.TreeMap<>(request.certs()).forEach((k, v) -> {
-            if (certHashes.length() > 0) certHashes.append(',');
-            certHashes.append(k).append('=').append(cryptoService.sha256Hex(v));
-        });
-        String expected = jobId + "|" + session.protocol() + "|" + session.threshold() + "|" + request.basePort() + "|"
-                + cryptoService.sha256Hex(request.consumerPublicKey()) + "|" + certHashes;
-        if (!expected.equals(manifest)) {
+        String expected;
+        try {
+            expected = SignedStatements.run(jobId, session.protocol(), session.threshold(), request.basePort(), request.consumerPublicKey(),
+                    request.certs());
+        } catch (IllegalArgumentException e) {
+            expected = null;
+        }
+        if (!manifest.equals(expected)) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN, "Çalışma bildirimi istekle uyuşmuyor.");
         }
