@@ -73,7 +73,7 @@ class EngineAbortTest {
 
         // İptalden sonra gelen hazırlık, imzası geçerli olsa da reddedilir
         long deadline = Instant.now().getEpochSecond() + 120;
-        String jobManifest = "job1|q-1|2|2|" + deadline + "|1=http://a:8083,2=http://b:8083|";
+        String jobManifest = "job1|q-1|2|2|" + deadline + "|1=http://a:8083,2=http://b:8083|1=11,2=22";
         String prepare = "{\"protocol\":\"semi2k\",\"init\":{\"jobId\":\"q-1\",\"partyId\":1,\"threshold\":2,\"totalParties\":2,"
                 + "\"datasetName\":\"t\",\"targetMetric\":\"m\",\"peerEndpoints\":{\"1\":\"http://a:8083\",\"2\":\"http://b:8083\"},"
                 + "\"jobManifest\":\"" + jobManifest + "\",\"jobManifestSignature\":\"" + sign(jobManifest) + "\"}}";
