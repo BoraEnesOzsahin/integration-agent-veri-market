@@ -46,9 +46,7 @@ public class NodeManagerService {
     @Value("${node.manager-url:http://localhost:8093}")
     private String managerUrl;
 
-    /** Ajanın paylaşım listesi (aynı dosya): koordinatöre yalnızca kurumun açtığı tablolar bildirilir. */
-    @Value("${node.exposure-policy-file:}")
-    private String exposurePolicyFile;
+    /** Son kayıtta bildirilen veri setleri; ajandaki eşleme değişince yeniden kayıt olunur. */
     private String registeredDatasets;
 
     @Value("${node.anoncreds-url:http://localhost:3000}")
@@ -72,9 +70,31 @@ public class NodeManagerService {
             .build();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final NodeIdentity identity;
+    private final LocalAgent agent;
 
-    public NodeManagerService(NodeIdentity identity) {
+    public NodeManagerService(NodeIdentity identity, LocalAgent agent) {
         this.identity = identity;
+        this.agent = agent;
+    }
+
+    /**
+     * Kayıt ve nabızdan önce: ajan ayakta, bu kurum ve sonuçları yöneticinin anahtarıyla imzalıyor. Değilse koordinatöre hiçbir
+     * şey gönderilmez (düğüm çevrimdışı görünür) ve neden durumda gösterilir.
+     */
+    private java.util.Optional<LocalAgent.View> checkedAgent() {
+        java.util.Optional<LocalAgent.View> view = agent.view();
+        if (view.isEmpty()) {
+            this.lastStatusMessage = "Ajana ulaşılamadı: kimlik ve paylaşım listesi doğrulanamadı, koordinatöre bildirilmedi.";
+            log.warn("[NodeManager] {}", lastStatusMessage);
+            return java.util.Optional.empty();
+        }
+        java.util.Optional<String> mismatch = LocalAgent.mismatch(view.get(), nodeId, identity.publicKeyHex());
+        if (mismatch.isPresent()) {
+            this.lastStatusMessage = mismatch.get();
+            log.error("[NodeManager] {}", lastStatusMessage);
+            return java.util.Optional.empty();
+        }
+        return view;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -83,20 +103,23 @@ public class NodeManagerService {
         log.info("[NodeManager] Hedef Coordinator: {}", coordinatorUrl);
         log.info("[NodeManager] Yönetilen Ajan URL: {}", agentUrl);
         log.info("[NodeManager] Yönetici Kendi URL: {}", managerUrl);
-        log.info("[NodeManager] Paylaşılan tablolar: {}", supportedDatasets());
         log.info("[NodeManager] Yönetilen AnonCreds URL: {}", anoncredsUrl);
         log.info("[NodeManager] Kurum anahtarı (yönetici onayında karşılaştırın): {}", identity.publicKeyHex());
         registerWithCoordinator();
     }
 
     public synchronized boolean registerWithCoordinator() {
+        java.util.Optional<LocalAgent.View> view = checkedAgent();
+        return view.isPresent() && register(view.get().supportedDatasets());
+    }
+
+    private boolean register(String supportedDatasets) {
         try {
             Map<String, String> regBody = new LinkedHashMap<>();
             regBody.put("nodeId", nodeId);
             regBody.put("institutionName", nodeName);
             regBody.put("agentUrl", agentUrl);
             regBody.put("managerUrl", managerUrl);
-            String supportedDatasets = supportedDatasets();
             regBody.put("supportedDatasets", supportedDatasets);
             long timestamp = System.currentTimeMillis();
             regBody.put("publicKeyHex", identity.publicKeyHex());
@@ -142,10 +165,14 @@ public class NodeManagerService {
         // Yerel servislerin durumunu kontrol et
         checkLocalServicesHealth();
 
+        java.util.Optional<LocalAgent.View> view = checkedAgent();
+        if (view.isEmpty()) {
+            return;
+        }
         // Paylaşım listesi değiştiyse koordinatör yeni listeyi kayıtla öğrenir
-        if (!isRegistered || !supportedDatasets().equals(registeredDatasets)) {
-            boolean success = registerWithCoordinator();
-            if (!success) {
+        String datasets = view.get().supportedDatasets();
+        synchronized (this) {
+            if ((!isRegistered || !datasets.equals(registeredDatasets)) && !register(datasets)) {
                 return;
             }
         }
@@ -182,7 +209,9 @@ public class NodeManagerService {
                 }
             } else if (resp.statusCode() == 404 || resp.statusCode() == 400) {
                 log.warn("[NodeManager] Düğüm Coordinator'da bulunamadı, yeniden kayıt deneniyor...");
-                registerWithCoordinator();
+                synchronized (this) {
+                    register(datasets);
+                }
             }
         } catch (Exception e) {
             this.lastStatusMessage = "Coordinator bağlantı hatası: " + e.getMessage();
@@ -217,7 +246,7 @@ public class NodeManagerService {
         map.put("nodeName", nodeName);
         map.put("agentUrl", agentUrl);
         map.put("managerUrl", managerUrl);
-        map.put("supportedDatasets", supportedDatasets());
+        map.put("supportedDatasets", registeredDatasets != null ? registeredDatasets : "");
         map.put("anoncredsUrl", anoncredsUrl);
         map.put("coordinatorUrl", coordinatorUrl);
         map.put("isRegistered", isRegistered);
@@ -227,27 +256,6 @@ public class NodeManagerService {
         map.put("anoncredsHealthy", lastAnoncredsHealth);
         map.put("lastSuccessfulHeartbeat", lastSuccessfulHeartbeat != null ? lastSuccessfulHeartbeat.toString() : "YOK");
         return map;
-    }
-
-    /** Eşlenen veri setleri, virgülle ve sıralı. Dosya yoksa veya okunamazsa hiçbir veri seti bildirilmez. */
-    String supportedDatasets() {
-        java.nio.file.Path file = java.nio.file.Path.of(exposurePolicyFile != null && !exposurePolicyFile.isBlank()
-                ? exposurePolicyFile
-                : System.getProperty("user.home") + "/.verimarket/exposure-policy-" + nodeId.toLowerCase() + ".json");
-        if (!java.nio.file.Files.exists(file)) {
-            return "";
-        }
-        try {
-            // Eşlenen veri setlerinin anahtarları; eski biçimde tablo adları
-            java.util.TreeSet<String> keys = new java.util.TreeSet<>();
-            JsonNode root = objectMapper.readTree(file.toFile());
-            root.path("datasets").fieldNames().forEachRemaining(keys::add);
-            root.path("tables").fieldNames().forEachRemaining(keys::add);
-            return String.join(",", keys);
-        } catch (java.io.IOException e) {
-            log.warn("[NodeManager] Paylaşım listesi okunamadı ({}): {}", file, e.getMessage());
-            return "";
-        }
     }
 
     private String cleanUrl(String url) {

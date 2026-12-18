@@ -36,10 +36,13 @@ public class IntegrationAgentService {
     private final InstitutionData data;
     private final ResultAttestor attestor;
     private final MpcPartySession mpc;
+    private final ExposurePolicyService exposurePolicy;
 
     public IntegrationAgentService(AgentCryptoService cryptoService, AgentZkpProverService zkpProverService,
                                    AgentChamberVcService chamberVcService, PublicationService publicationService,
-                                   CoordinatorManifests manifests, InstitutionData data, ResultAttestor attestor, MpcPartySession mpc) {
+                                   CoordinatorManifests manifests, InstitutionData data, ResultAttestor attestor, MpcPartySession mpc,
+                                   ExposurePolicyService exposurePolicy) {
+        this.exposurePolicy = exposurePolicy;
         this.cryptoService = cryptoService;
         this.zkpProverService = zkpProverService;
         this.chamberVcService = chamberVcService;
@@ -80,6 +83,15 @@ public class IntegrationAgentService {
 
     public Map<String, String> getAttestationKey() {
         return attestor.attestationKey();
+    }
+
+    /**
+     * Kurumun yöneticisinin koordinatöre bildirdiği kimlik: sonuçları imzalayan anahtar ve kurumun eşlediği veri seti anahtarları.
+     * Yönetici kendi anahtarını bununla karşılaştırır, paylaşım dosyasını ise yalnızca ajan okur. Gerçek tablo adları burada yoktur.
+     */
+    public AgentNodeIdentity nodeIdentity() {
+        return new AgentNodeIdentity(institutionId, attestor.attestationKey().get("publicKeyHex"),
+                new ArrayList<>(new java.util.TreeSet<>(exposurePolicy.current().datasets().keySet())));
     }
 
     public Map<String, Object> mintChamberVc(String chamberId, String category, String tableName) {

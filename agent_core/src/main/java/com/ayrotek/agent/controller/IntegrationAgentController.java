@@ -80,6 +80,12 @@ public class IntegrationAgentController {
     }
 
     /** Tek kurumlu sorgu: koordinatör imzası zorunludur. */
+    /** Kurumun yöneticisi için: sonuç imza anahtarı ve eşlenen veri setleri (kayıt ve nabızdan önce okunur). */
+    @GetMapping("/node-identity")
+    public ResponseEntity<AgentNodeIdentity> nodeIdentity() {
+        return ResponseEntity.ok(agentService.nodeIdentity());
+    }
+
     @PostMapping("/pipeline/process-request")
     public ResponseEntity<AgentPipelineResponse> processRequest(@RequestBody AgentPipelineRequest request) {
         return ResponseEntity.ok(logged("SORGU", request.jobId(), request.datasetName(), request.targetMetric(),
@@ -120,6 +126,9 @@ public class IntegrationAgentController {
             @JsonProperty("pType") String pType,
             @JsonProperty("pValue") long pValue
     ) {}
+
+    /** Kurumun sonuç imza anahtarı (Ed25519, X.509 hex) ve eşlediği veri seti anahtarları, sıralı. */
+    public record AgentNodeIdentity(String institutionId, String publicKeyHex, List<String> datasets) {}
 
     public record AgentStatusResponse(
             String institutionId,

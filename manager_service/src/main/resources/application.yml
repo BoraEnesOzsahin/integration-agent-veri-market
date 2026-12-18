@@ -13,11 +13,9 @@ node:
   agent-url: ${AGENT_PUBLIC_URL:http://localhost:8083}
   # Eski sürümlerle uyum için kayıtta boş gönderilir
   manager-url: ${MANAGER_PUBLIC_URL:}
-  # Ajanın paylaşım listesi: koordinatöre bildirilen tablolar buradan okunur
-  exposure-policy-file: ${NODE_EXPOSURE_POLICY_FILE:}
   anoncreds-url: ${ANONCREDS_SERVICE_URL:http://localhost:3000}
   coordinator-url: ${COORDINATOR_URL:http://localhost:8081}
-  # Ajanın imza anahtarıyla aynı dosya: kurumun tek kimliği
+  # Ajanın imza anahtarıyla aynı dosya: kurumun tek kimliği. Yönetici her kayıt ve nabızdan önce ajanın anahtarıyla karşılaştırır.
   signing-key-file: ${NODE_SIGNING_KEY_FILE:}
   heartbeat:
     enabled: ${HEARTBEAT_ENABLED:true}

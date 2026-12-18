@@ -18,6 +18,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "agent.institution-id=Kurum_Test",
         "agent.institution-name=Test Kurumu",
+        // Eşleme yok: hiçbir veri seti açık değildir
+        "agent.policy.file=target/no-exposure-policy.json",
         "agent.coordinator.public-key=302a300506032b657003210063a2c47a626dae0de093c9880d2bb217a54b44bd617ff402f43f6bf2243025ad"
 })
 class IntegrationAgentControllerTest {
@@ -31,6 +33,18 @@ class IntegrationAgentControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.institutionId").value("Kurum_Test"))
                 .andExpect(jsonPath("$.mpcEngine").value("MP-SPDZ"));
+    }
+
+    /** Yönetici kayıttan önce bunu okur: sonuçları imzalayan anahtar ve eşlenen veri setleri. */
+    @Test
+    void nodeIdentityCarriesTheResultSigningKeyAndMappedDatasets() throws Exception {
+        String key = com.jayway.jsonpath.JsonPath.read(mockMvc.perform(get("/api/v1/agent/mpc/attestation-key"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.publicKeyHex");
+        mockMvc.perform(get("/api/v1/agent/node-identity"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.institutionId").value("Kurum_Test"))
+                .andExpect(jsonPath("$.publicKeyHex").value(key))
+                .andExpect(jsonPath("$.datasets").isEmpty());
     }
 
     @Test
