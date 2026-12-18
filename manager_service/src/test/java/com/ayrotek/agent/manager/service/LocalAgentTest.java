@@ -23,7 +23,7 @@ class LocalAgentTest {
     @BeforeEach
     void start() throws Exception {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/api/v1/agent/node-identity", exchange -> {
+        server.createContext("/api/v1/panel/node-identity", exchange -> {
             byte[] body = reply.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);

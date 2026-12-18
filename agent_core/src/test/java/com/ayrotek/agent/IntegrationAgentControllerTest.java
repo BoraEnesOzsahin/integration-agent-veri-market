@@ -40,11 +40,22 @@ class IntegrationAgentControllerTest {
     void nodeIdentityCarriesTheResultSigningKeyAndMappedDatasets() throws Exception {
         String key = com.jayway.jsonpath.JsonPath.read(mockMvc.perform(get("/api/v1/agent/mpc/attestation-key"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.publicKeyHex");
-        mockMvc.perform(get("/api/v1/agent/node-identity"))
+        mockMvc.perform(get("/api/v1/panel/node-identity").with(r -> {
+                    r.setLocalPort(8094);
+                    r.setServerName("127.0.0.1");
+                    return r;
+                }))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.institutionId").value("Kurum_Test"))
                 .andExpect(jsonPath("$.publicKeyHex").value(key))
                 .andExpect(jsonPath("$.datasets").isEmpty());
+    }
+
+    /** Eşlenen veri setleri dışarıya açık ajan portundan okunamaz: kimlik yalnızca 127.0.0.1'deki panel portundadır. */
+    @Test
+    void nodeIdentityIsNotServedOnTheAgentPort() throws Exception {
+        mockMvc.perform(get("/api/v1/agent/node-identity")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/panel/node-identity")).andExpect(status().isNotFound());
     }
 
     @Test

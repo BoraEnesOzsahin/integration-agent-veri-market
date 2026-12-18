@@ -80,12 +80,6 @@ public class IntegrationAgentController {
     }
 
     /** Tek kurumlu sorgu: koordinatör imzası zorunludur. */
-    /** Kurumun yöneticisi için: sonuç imza anahtarı ve eşlenen veri setleri (kayıt ve nabızdan önce okunur). */
-    @GetMapping("/node-identity")
-    public ResponseEntity<AgentNodeIdentity> nodeIdentity() {
-        return ResponseEntity.ok(agentService.nodeIdentity());
-    }
-
     @PostMapping("/pipeline/process-request")
     public ResponseEntity<AgentPipelineResponse> processRequest(@RequestBody AgentPipelineRequest request) {
         return ResponseEntity.ok(logged("SORGU", request.jobId(), request.datasetName(), request.targetMetric(),

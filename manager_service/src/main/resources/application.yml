@@ -11,6 +11,8 @@ node:
   id: ${NODE_ID}
   name: ${NODE_NAME}
   agent-url: ${AGENT_PUBLIC_URL:http://localhost:8083}
+  # Ajanın yerel paneli (yalnızca 127.0.0.1): yönetici ajanın kimliğini ve eşlenen veri setlerini buradan okur
+  agent-panel-url: ${AGENT_PANEL_URL:http://127.0.0.1:8094}
   # Eski sürümlerle uyum için kayıtta boş gönderilir
   manager-url: ${MANAGER_PUBLIC_URL:}
   anoncreds-url: ${ANONCREDS_SERVICE_URL:http://localhost:3000}

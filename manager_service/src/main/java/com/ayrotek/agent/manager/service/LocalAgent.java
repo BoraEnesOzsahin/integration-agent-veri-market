@@ -36,17 +36,17 @@ public class LocalAgent {
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private final ObjectMapper json = new ObjectMapper();
-    private final String agentUrl;
+    /** Ajanın yalnızca 127.0.0.1'de açılan panel portu: kimlik ucu dışarıya açık ajan portunda yoktur. */
+    private final String panelUrl;
 
-    public LocalAgent(@Value("${node.agent-url:http://localhost:8083}") String agentUrl) {
-        this.agentUrl = (agentUrl == null ? "http://localhost:8083" : agentUrl).replaceAll("/+$", "")
-                .replace("host.docker.internal", "localhost");
+    public LocalAgent(@Value("${node.agent-panel-url:http://127.0.0.1:8094}") String panelUrl) {
+        this.panelUrl = (panelUrl == null || panelUrl.isBlank() ? "http://127.0.0.1:8094" : panelUrl).replaceAll("/+$", "");
     }
 
     /** Ajana ulaşılamazsa veya yanıt bozuksa boş. */
     public Optional<View> view() {
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(agentUrl + "/api/v1/agent/node-identity"))
+            HttpRequest req = HttpRequest.newBuilder(URI.create(panelUrl + "/api/v1/panel/node-identity"))
                     .timeout(Duration.ofSeconds(3)).GET().build();
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() != 200) {

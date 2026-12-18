@@ -96,6 +96,7 @@ services:
       - AGENT_PUBLIC_URL=http://${MY_IP:?MY_IP gerekli}:8083
       - ANONCREDS_SERVICE_URL=http://127.0.0.1:3000
       - COORDINATOR_URL=${COORDINATOR_URL:?COORDINATOR_URL gerekli}
+      - AGENT_PANEL_URL=http://127.0.0.1:${AGENT_PANEL_PORT:-8094}
       - HEARTBEAT_ENABLED=true
       - HEARTBEAT_INTERVAL_MS=10000
       - NODE_SIGNING_KEY_FILE=/data/agent-signing.key

@@ -48,6 +48,15 @@ public class AgentPanelController {
         this.activity = activity;
     }
 
+    /**
+     * Kurumun yöneticisi için: sonuç imza anahtarı ve eşlenen veri setleri (kayıt ve nabızdan önce okunur).
+     * Panel portunda durur: yönetici aynı makinededir, eşlenen veri setleri ajan portundan dışarıya okunamaz.
+     */
+    @GetMapping("/node-identity")
+    public IntegrationAgentController.AgentNodeIdentity nodeIdentity() {
+        return agentService.nodeIdentity();
+    }
+
     @GetMapping("/overview")
     public Map<String, Object> overview() {
         Map<String, Object> out = new LinkedHashMap<>();
