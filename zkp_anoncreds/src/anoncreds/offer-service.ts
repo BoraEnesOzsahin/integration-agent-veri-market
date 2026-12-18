@@ -1,6 +1,5 @@
-import { randomUUID } from 'crypto'
+import { randomUUID } from 'node:crypto'
 import { CredentialOffer } from '@hyperledger/anoncreds-nodejs'
-import type { JsonObject } from '@hyperledger/anoncreds-shared'
 import { getCredentialDefinitionById } from '../db/cred-def.repo'
 import { saveOffer } from '../db/offer.repo'
 
@@ -16,15 +15,15 @@ export interface CreateOfferResult {
 
 export class OfferService {
   async createOffer(input: CreateOfferInput): Promise<CreateOfferResult> {
-    if (!input.credDefId?.trim()) throw new Error('credDefId is required.')
+    if (!input.credDefId?.trim()) { throw new Error('credDefId is required.') }
 
     const credDefRow = await getCredentialDefinitionById(input.credDefId)
-    if (!credDefRow) throw new Error(`Credential definition not found: ${input.credDefId}`)
+    if (!credDefRow) { throw new Error(`Credential definition not found: ${input.credDefId}`) }
 
     const offer = CredentialOffer.create({
       schemaId: credDefRow.credentialDefinition.schemaId,
       credentialDefinitionId: input.credDefId,
-      keyCorrectnessProof: credDefRow.keyCorrectnessProof as JsonObject,
+      keyCorrectnessProof: credDefRow.keyCorrectnessProof,
     })
 
     const id = randomUUID()

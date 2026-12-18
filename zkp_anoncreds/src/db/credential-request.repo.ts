@@ -7,11 +7,23 @@ export interface CredentialRequestRow {
   credDefId: string
   request: Record<string, unknown>
   metadata: Record<string, unknown>
-  createdAt: string
-  updatedAt: string
+  createdAt: Date
+  updatedAt: Date
 }
 
-const map = (r: any): CredentialRequestRow => ({
+/** A CredentialRequest row as pg returns it. */
+type CredentialRequestDbRow = {
+  id: string
+  offer_id: string
+  link_secret_id: string
+  cred_def_id: string
+  request: Record<string, unknown>
+  metadata: Record<string, unknown>
+  created_at: Date
+  updated_at: Date
+}
+
+const map = (r: CredentialRequestDbRow): CredentialRequestRow => ({
   id: r.id,
   offerId: r.offer_id,
   linkSecretId: r.link_secret_id,
@@ -30,14 +42,14 @@ export async function saveCredentialRequest(row: Omit<CredentialRequestRow, 'cre
 }
 
 export async function getCredentialRequestById(id: string): Promise<CredentialRequestRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM credential_requests WHERE id=$1`, [id])
+  const { rows } = await pool.query<CredentialRequestDbRow>(`SELECT * FROM credential_requests WHERE id=$1`, [id])
   return rows[0] ? map(rows[0]) : null
 }
 
 export async function getCredentialRequestByIssuedCredentialId(
   issuedCredentialId: string
 ): Promise<CredentialRequestRow | null> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<CredentialRequestDbRow>(
     `SELECT cr.* FROM credential_requests cr
      JOIN issued_credentials ic ON ic.credential_request_id = cr.id
      WHERE ic.id = $1`,

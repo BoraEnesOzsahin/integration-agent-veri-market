@@ -4,11 +4,20 @@ export interface LinkSecretRow {
   id: string
   label: string
   value: string
-  createdAt: string
-  updatedAt: string
+  createdAt: Date
+  updatedAt: Date
 }
 
-const map = (r: any): LinkSecretRow => ({
+/** A LinkSecret row as pg returns it. */
+type LinkSecretDbRow = {
+  id: string
+  label: string
+  value: string
+  created_at: Date
+  updated_at: Date
+}
+
+const map = (r: LinkSecretDbRow): LinkSecretRow => ({
   id: r.id,
   label: r.label,
   value: r.value,
@@ -24,6 +33,6 @@ export async function saveLinkSecret(row: Omit<LinkSecretRow, 'createdAt' | 'upd
 }
 
 export async function getLinkSecretById(id: string): Promise<LinkSecretRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM link_secrets WHERE id=$1`, [id])
+  const { rows } = await pool.query<LinkSecretDbRow>(`SELECT * FROM link_secrets WHERE id=$1`, [id])
   return rows[0] ? map(rows[0]) : null
 }

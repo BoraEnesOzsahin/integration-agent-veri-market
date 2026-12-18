@@ -1,9 +1,9 @@
 import { Presentation, PresentationRequest, Schema } from '@hyperledger/anoncreds-nodejs'
-import type { JsonObject } from '@hyperledger/anoncreds-shared'
 import { getCredentialDefinitionById } from '../db/cred-def.repo'
 import { getSchemaById } from '../db/schema.repo'
 import { getPresentationById, updatePresentationVerified } from '../db/presentation.repo'
 import { getPresentationRequestById } from '../db/presentation-request.repo'
+import { isJsonRecord, rawValues } from '../json'
 
 export interface VerifyPresentationInput {
   presentationId: string
@@ -22,7 +22,7 @@ export interface VerifyExternalInput {
     version: string
     nonce: string
     requested_attributes: Record<string, unknown>
-    requested_predicates: Record<string, unknown>
+    requested_predicates?: Record<string, unknown>
   }
   schema: Record<string, unknown> & { id: string }
   credentialDefinition: Record<string, unknown> & { id: string }
@@ -35,7 +35,24 @@ export interface VerifyExternalResult {
   nonceMatch: boolean
   credDefId: string
   disclosedAttributes: Record<string, string>
-  provedPredicates: Array<{ name: string; p_type: string; p_value: number }>
+  provedPredicates: Array<RequestedPredicate>
+}
+
+type RequestedPredicate = { name: string; p_type: string; p_value: number }
+
+function isRequestedPredicate(value: unknown): value is RequestedPredicate {
+  return isJsonRecord(value) && typeof value.name === 'string' && typeof value.p_type === 'string' && typeof value.p_value === 'number'
+}
+
+/** A presentation's revealed attributes by name (the attr_ referent prefix removed), from requested_proof.revealed_attrs. */
+function revealedAttributes(presentation: Record<string, unknown>): Record<string, string> {
+  const requestedProof = presentation.requested_proof
+  const raw = rawValues(isJsonRecord(requestedProof) ? requestedProof.revealed_attrs : undefined)
+  const attributes: Record<string, string> = {}
+  for (const [referent, value] of Object.entries(raw)) {
+    attributes[referent.replace(/^attr_/, '')] = value
+  }
+  return attributes
 }
 
 export class VerificationService {
@@ -52,12 +69,12 @@ export class VerificationService {
       return { verified: false, nonceMatch: false, credDefId: input.credentialDefinition.id, disclosedAttributes: {}, provedPredicates: [] }
     }
 
-    const presentationRequest = PresentationRequest.fromJson(input.presentationRequest as unknown as JsonObject)
-    const presentation = Presentation.fromJson(input.presentation as unknown as JsonObject)
-    const schema = Schema.fromJson(input.schema as unknown as JsonObject)
-    const credDef = input.credentialDefinition as unknown as JsonObject
+    const presentationRequest = PresentationRequest.fromJson(input.presentationRequest)
+    const presentation = Presentation.fromJson(input.presentation)
+    const schema = Schema.fromJson(input.schema)
+    const credDef = input.credentialDefinition
 
-    let verified = false
+    let verified: boolean
     try {
       verified = presentation.verify({
         presentationRequest,
@@ -68,30 +85,26 @@ export class VerificationService {
       verified = false
     }
 
-    const disclosedAttributes: Record<string, string> = {}
-    const requestedProof = (input.presentation as Record<string, any>).requested_proof as Record<string, any> | undefined
-    for (const [referent, value] of Object.entries((requestedProof?.revealed_attrs ?? {}) as Record<string, { raw: string }>)) {
-      disclosedAttributes[referent.replace(/^attr_/, '')] = value.raw
-    }
-    const provedPredicates = Object.values(input.presentationRequest.requested_predicates ?? {}) as Array<{ name: string; p_type: string; p_value: number }>
+    const disclosedAttributes = revealedAttributes(input.presentation)
+    const provedPredicates = Object.values(input.presentationRequest.requested_predicates ?? {}).filter(isRequestedPredicate)
 
     return { verified, nonceMatch: true, credDefId: input.credentialDefinition.id, disclosedAttributes, provedPredicates }
   }
 
   async verify(input: VerifyPresentationInput): Promise<VerifyPresentationResult> {
-    if (!input.presentationId?.trim()) throw new Error('presentationId is required.')
+    if (!input.presentationId?.trim()) { throw new Error('presentationId is required.') }
 
     const presRow = await getPresentationById(input.presentationId)
-    if (!presRow) throw new Error(`Presentation not found: ${input.presentationId}`)
+    if (!presRow) { throw new Error(`Presentation not found: ${input.presentationId}`) }
 
     const presReqRow = await getPresentationRequestById(presRow.presentationRequestId)
-    if (!presReqRow) throw new Error(`Presentation request not found: ${presRow.presentationRequestId}`)
+    if (!presReqRow) { throw new Error(`Presentation request not found: ${presRow.presentationRequestId}`) }
 
     const credDefRow = await getCredentialDefinitionById(presReqRow.credDefId)
-    if (!credDefRow) throw new Error(`Credential definition not found: ${presReqRow.credDefId}`)
+    if (!credDefRow) { throw new Error(`Credential definition not found: ${presReqRow.credDefId}`) }
 
     const schemaRow = await getSchemaById(credDefRow.credentialDefinition.schemaId)
-    if (!schemaRow) throw new Error(`Schema not found: ${credDefRow.credentialDefinition.schemaId}`)
+    if (!schemaRow) { throw new Error(`Schema not found: ${credDefRow.credentialDefinition.schemaId}`) }
 
     const presReqJson = {
       name: presReqRow.name,
@@ -101,10 +114,10 @@ export class VerificationService {
       requested_predicates: presReqRow.requestedPredicates,
     }
 
-    const presentationRequest = PresentationRequest.fromJson(presReqJson as JsonObject)
-    const presentation = Presentation.fromJson(presRow.presentation as JsonObject)
-    const schema = Schema.fromJson(schemaRow as unknown as JsonObject)
-    const credDef = credDefRow.credentialDefinition as unknown as JsonObject
+    const presentationRequest = PresentationRequest.fromJson(presReqJson)
+    const presentation = Presentation.fromJson(presRow.presentation)
+    const schema = Schema.fromJson(schemaRow)
+    const credDef = credDefRow.credentialDefinition
 
     const verified = presentation.verify({
       presentationRequest,
@@ -114,14 +127,7 @@ export class VerificationService {
 
     await updatePresentationVerified(input.presentationId, verified)
 
-    const disclosedAttributes: Record<string, string> = {}
-    const presJson = presRow.presentation as Record<string, unknown>
-    const requestedProof = presJson.requested_proof as Record<string, unknown> | undefined
-    const revealedAttrs = (requestedProof?.revealed_attrs ?? {}) as Record<string, { raw: string }>
-    for (const [referent, value] of Object.entries(revealedAttrs)) {
-      const attrName = referent.replace(/^attr_/, '')
-      disclosedAttributes[attrName] = value.raw
-    }
+    const disclosedAttributes = revealedAttributes(presRow.presentation)
 
     return { presentationId: input.presentationId, verified, disclosedAttributes }
   }

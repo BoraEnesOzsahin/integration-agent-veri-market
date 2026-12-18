@@ -1,10 +1,11 @@
-import { CredentialDefinition, JsonObject, Schema } from '@hyperledger/anoncreds-nodejs'
-import {
+import { CredentialDefinition, Schema } from '@hyperledger/anoncreds-nodejs'
+import type {
   CredentialDefinitionModel,
   CredentialDefinitionPrivateModel,
   KeyCorrectnessProofModel,
 } from './anoncred-model'
 import { getSchemaById } from '../db/schema.repo'
+import { isJsonRecord } from '../json'
 
 export interface CreateCredentialDefinitionInput {
   schemaId: string
@@ -35,18 +36,16 @@ export class CredentialDefinitionService {
 
     const result = CredentialDefinition.create({
       schemaId: input.schemaId,
-      schema: Schema.fromJson(schema as unknown as JsonObject),
+      schema: Schema.fromJson(schema),
       issuerId: input.issuerId,
       tag: input.tag,
       signatureType: input.signatureType ?? 'CL',
       supportRevocation: input.supportRevocation ?? false,
     })
 
-    const credDefRaw = result.credentialDefinition.toJson() as Record<string, unknown>
-    const credDefPrivateRaw =
-      (result.credentialDefinitionPrivate as { toJson?: () => unknown }).toJson?.() ?? {}
-    const keyProofRaw =
-      (result.keyCorrectnessProof as { toJson?: () => unknown }).toJson?.() ?? {}
+    const credDefRaw = result.credentialDefinition.toJson()
+    const credDefPrivateRaw = result.credentialDefinitionPrivate.toJson()
+    const keyProofRaw = result.keyCorrectnessProof.toJson()
 
     const credentialDefinitionJson: CredentialDefinitionModel = {
       id: `${input.issuerId}/cred-def/${input.tag}`,
@@ -58,7 +57,7 @@ export class CredentialDefinitionService {
     }
 
     const credentialDefinitionPrivateJson: CredentialDefinitionPrivateModel = {
-      value: this.asRecord((credDefPrivateRaw as Record<string, unknown>).value),
+      value: this.asRecord(credDefPrivateRaw.value),
     }
 
     return {
@@ -72,26 +71,24 @@ export class CredentialDefinitionService {
   }
 
   private validateInput(input: CreateCredentialDefinitionInput): void {
-    if (!input.schemaId?.trim()) throw new Error('schemaId is required.')
-    if (!input.issuerId?.trim()) throw new Error('issuerId is required.')
-    if (!input.tag?.trim()) throw new Error('tag is required.')
+    if (!input.schemaId?.trim()) { throw new Error('schemaId is required.') }
+    if (!input.issuerId?.trim()) { throw new Error('issuerId is required.') }
+    if (!input.tag?.trim()) { throw new Error('tag is required.') }
   }
 
   private asRecord(value: unknown): Record<string, unknown> {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      return value as Record<string, unknown>
-    }
-    return {}
+    return isJsonRecord(value) ? value : {}
   }
 
   private mapKeyCorrectnessProof(raw: unknown): KeyCorrectnessProofModel | Record<string, unknown> {
     const obj = this.asRecord(raw)
-    if (!obj.c || !obj.xzCap || !Array.isArray(obj.xrCap)) return obj
+    const xrCap = obj.xrCap
+    if (!obj.c || !obj.xzCap || !Array.isArray(xrCap)) { return obj }
     return {
       c: String(obj.c),
       xzCap: String(obj.xzCap),
-      xrCap: (obj.xrCap as unknown[]).map((item) => {
-        if (Array.isArray(item) && item.length >= 2) return [String(item[0]), String(item[1])]
+      xrCap: xrCap.map((item: unknown): [string, string] => {
+        if (Array.isArray(item) && item.length >= 2) { return [String(item[0]), String(item[1])] }
         return ['', '']
       }),
     }

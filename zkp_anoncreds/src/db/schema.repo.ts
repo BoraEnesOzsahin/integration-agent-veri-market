@@ -1,12 +1,23 @@
 import pool from './pool'
-import { SchemaModel } from '../anoncreds/anoncred-model'
+import type { SchemaModel } from '../anoncreds/anoncred-model'
 
-export interface SchemaRow extends SchemaModel {
-  createdAt: string
-  updatedAt: string
+export type SchemaRow = SchemaModel & {
+  createdAt: Date
+  updatedAt: Date
 }
 
-const map = (r: any): SchemaRow => ({
+/** A Schema row as pg returns it. */
+type SchemaDbRow = {
+  id: string
+  issuer_id: string
+  name: string
+  version: string
+  attr_names: Array<string>
+  created_at: Date
+  updated_at: Date
+}
+
+const map = (r: SchemaDbRow): SchemaRow => ({
   id: r.id,
   issuerId: r.issuer_id,
   name: r.name,
@@ -26,6 +37,6 @@ export async function saveSchema(schema: SchemaModel): Promise<void> {
 }
 
 export async function getSchemaById(id: string): Promise<SchemaRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM schemas WHERE id=$1`, [id])
+  const { rows } = await pool.query<SchemaDbRow>(`SELECT * FROM schemas WHERE id=$1`, [id])
   return rows[0] ? map(rows[0]) : null
 }

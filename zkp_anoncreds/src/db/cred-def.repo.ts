@@ -1,19 +1,33 @@
 import pool from './pool'
-import {
+import type {
   CredentialDefinitionModel,
   CredentialDefinitionPrivateModel,
   KeyCorrectnessProofModel,
 } from '../anoncreds/anoncred-model'
 
-export interface CredDefRow {
+export type CredDefRow = {
   credentialDefinition: CredentialDefinitionModel
   credentialDefinitionPrivate: CredentialDefinitionPrivateModel
   keyCorrectnessProof: KeyCorrectnessProofModel | Record<string, unknown>
-  createdAt: string
-  updatedAt: string
+  createdAt: Date
+  updatedAt: Date
 }
 
-const map = (r: any): CredDefRow => ({
+/** A CredDef row as pg returns it. */
+type CredDefDbRow = {
+  id: string
+  schema_id: string
+  issuer_id: string
+  tag: string
+  type: string
+  value: Record<string, unknown>
+  private: CredentialDefinitionPrivateModel
+  key_correctness_proof: KeyCorrectnessProofModel | Record<string, unknown>
+  created_at: Date
+  updated_at: Date
+}
+
+const map = (r: CredDefDbRow): CredDefRow => ({
   credentialDefinition: {
     id: r.id,
     schemaId: r.schema_id,
@@ -52,6 +66,6 @@ export async function saveCredentialDefinition(
 }
 
 export async function getCredentialDefinitionById(id: string): Promise<CredDefRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM credential_definitions WHERE id=$1`, [id])
+  const { rows } = await pool.query<CredDefDbRow>(`SELECT * FROM credential_definitions WHERE id=$1`, [id])
   return rows[0] ? map(rows[0]) : null
 }

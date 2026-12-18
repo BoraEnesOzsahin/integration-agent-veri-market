@@ -1,14 +1,15 @@
-import { Credential, Presentation, PresentationRequest, Schema, CredentialDefinition } from '@hyperledger/anoncreds-nodejs'
+import type { Credential, Presentation, PresentationRequest, Schema, CredentialDefinition } from '@hyperledger/anoncreds-nodejs'
 
-export class SchemaModel {
-  id!: string
-  name!: string
-  version!: string
-  issuerId!: string
-  attrNames!: string[]
+// Type aliases, not interfaces: they are assignable to the anoncreds library's JsonObject.
+export type SchemaModel = {
+  id: string
+  name: string
+  version: string
+  issuerId: string
+  attrNames: Array<string>
 }
 
-export interface CredentialDefinitionModel {
+export type CredentialDefinitionModel = {
   id: string
   schemaId: string
   issuerId: string
@@ -17,11 +18,11 @@ export interface CredentialDefinitionModel {
   value: Record<string, unknown>
 }
 
-export interface CredentialDefinitionPrivateModel {
+export type CredentialDefinitionPrivateModel = {
   value: Record<string, unknown>
 }
 
-export interface KeyCorrectnessProofModel {
+export type KeyCorrectnessProofModel = {
   c: string
   xzCap: string
   xrCap: Array<[string, string]>

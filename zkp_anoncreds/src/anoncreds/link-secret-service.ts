@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto'
+import { randomUUID } from 'node:crypto'
 import { LinkSecret } from '@hyperledger/anoncreds-nodejs'
 import { saveLinkSecret } from '../db/link-secret.repo'
 
@@ -13,7 +13,7 @@ export interface CreateLinkSecretResult {
 
 export class LinkSecretService {
   async create(input: CreateLinkSecretInput): Promise<CreateLinkSecretResult> {
-    if (!input.label?.trim()) throw new Error('label is required.')
+    if (!input.label?.trim()) { throw new Error('label is required.') }
 
     const id = randomUUID()
     const value = LinkSecret.create()

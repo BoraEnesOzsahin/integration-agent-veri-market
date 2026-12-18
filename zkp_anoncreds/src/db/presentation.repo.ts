@@ -8,6 +8,17 @@ export interface PresentationRow {
   verified: boolean | null
 }
 
+/** A Presentation row as pg returns it. */
+type PresentationDbRow = {
+  id: string
+  presentation_request_id: string
+  held_credential_id: string
+  presentation: Record<string, unknown>
+  verified: boolean | null
+  created_at: Date
+  updated_at: Date
+}
+
 export async function savePresentation(row: Omit<PresentationRow, 'verified'>): Promise<void> {
   await pool.query(
     `INSERT INTO presentations (id, presentation_request_id, held_credential_id, presentation) VALUES ($1,$2,$3,$4)`,
@@ -20,8 +31,8 @@ export async function updatePresentationVerified(id: string, verified: boolean):
 }
 
 export async function getPresentationById(id: string): Promise<PresentationRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM presentations WHERE id=$1`, [id])
-  if (!rows[0]) return null
+  const { rows } = await pool.query<PresentationDbRow>(`SELECT * FROM presentations WHERE id=$1`, [id])
+  if (!rows[0]) { return null }
   return {
     id: rows[0].id,
     presentationRequestId: rows[0].presentation_request_id,

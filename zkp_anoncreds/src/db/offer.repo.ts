@@ -4,11 +4,20 @@ export interface OfferRow {
   id: string
   credDefId: string
   offer: Record<string, unknown>
-  createdAt: string
-  updatedAt: string
+  createdAt: Date
+  updatedAt: Date
 }
 
-const map = (r: any): OfferRow => ({
+/** A Offer row as pg returns it. */
+type OfferDbRow = {
+  id: string
+  cred_def_id: string
+  offer: Record<string, unknown>
+  created_at: Date
+  updated_at: Date
+}
+
+const map = (r: OfferDbRow): OfferRow => ({
   id: r.id,
   credDefId: r.cred_def_id,
   offer: r.offer,
@@ -24,6 +33,6 @@ export async function saveOffer(row: Omit<OfferRow, 'createdAt' | 'updatedAt'>):
 }
 
 export async function getOfferById(id: string): Promise<OfferRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM credential_offers WHERE id=$1`, [id])
+  const { rows } = await pool.query<OfferDbRow>(`SELECT * FROM credential_offers WHERE id=$1`, [id])
   return rows[0] ? map(rows[0]) : null
 }

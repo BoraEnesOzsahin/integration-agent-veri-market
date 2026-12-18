@@ -1,12 +1,12 @@
 import { Schema } from '@hyperledger/anoncreds-nodejs'
-import { SchemaModel } from './anoncred-model'
+import type { SchemaModel } from './anoncred-model'
 import { saveSchema } from '../db/schema.repo'
 
 export interface CreateSchemaInput {
   issuerId: string
   name: string
   version: string
-  attributeNames: string[]
+  attributeNames: Array<string>
 }
 
 export class SchemaService {
@@ -36,9 +36,9 @@ export class SchemaService {
   }
 
   private validateInput(input: CreateSchemaInput): void {
-    if (!input.issuerId?.trim()) throw new Error('issuerId is required.')
-    if (!input.name?.trim()) throw new Error('Schema name is required.')
-    if (!input.version?.trim()) throw new Error('Schema version is required.')
+    if (!input.issuerId?.trim()) { throw new Error('issuerId is required.') }
+    if (!input.name?.trim()) { throw new Error('Schema name is required.') }
+    if (!input.version?.trim()) { throw new Error('Schema version is required.') }
     if (!Array.isArray(input.attributeNames) || input.attributeNames.length === 0) {
       throw new Error('attributeNames must contain at least one field.')
     }

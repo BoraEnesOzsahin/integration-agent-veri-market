@@ -22,7 +22,7 @@ async function start() {
   })
 }
 
-start().catch((err) => {
-  console.error('[Server] Failed to start:', err.message)
+start().catch((error: unknown) => {
+  console.error('[Server] Failed to start:', error instanceof Error ? error.message : error)
   process.exit(1)
 })

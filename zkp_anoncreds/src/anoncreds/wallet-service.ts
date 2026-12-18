@@ -1,5 +1,6 @@
-import { randomUUID } from 'crypto'
-import { saveWallet, WalletRow } from '../db/wallet.repo'
+import { randomUUID } from 'node:crypto'
+import type { WalletRow } from '../db/wallet.repo'
+import { saveWallet } from '../db/wallet.repo'
 
 export interface CreateWalletInput {
   label: string
@@ -25,12 +26,12 @@ export class WalletService {
     const id = randomUUID()
     const slug = input.label
       .toLowerCase()
-      .replace(/\s+/g, '-')
-      .replace(/[^a-z0-9-]/g, '')
+      .replaceAll(/\s+/g, '-')
+      .replaceAll(/[^a-z0-9-]/g, '')
 
     const did = input.issuerId ?? `did:example:${slug}`
     const verkey = Buffer.from(
-      randomUUID().replace(/-/g, ''),
+      randomUUID().replaceAll('-', ''),
       'hex'
     ).toString('base64url')
 

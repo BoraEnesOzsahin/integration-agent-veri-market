@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto'
+import { randomUUID } from 'node:crypto'
 import { Nonce } from '@hyperledger/anoncreds-shared'
 import { getCredentialDefinitionById } from '../db/cred-def.repo'
 import { getSchemaById } from '../db/schema.repo'
@@ -6,7 +6,7 @@ import { savePresentationRequest } from '../db/presentation-request.repo'
 
 export interface CreatePresentationRequestInput {
   credDefId: string
-  revealedAttributes?: string[]
+  revealedAttributes?: Array<string>
   predicates?: Array<{ name: string; predicateType: '>=' | '<=' | '>' | '<'; predicateValue: number }>
   name?: string
   /** Doğrulayıcının (koordinatör) belirlediği onluk tabanda nonce. Verilmezse üretilir. Replay'e karşı bağlama için kullanılır. */
@@ -24,13 +24,13 @@ export interface CreatePresentationRequestResult {
 
 export class PresentationRequestService {
   async createRequest(input: CreatePresentationRequestInput): Promise<CreatePresentationRequestResult> {
-    if (!input.credDefId?.trim()) throw new Error('credDefId is required.')
+    if (!input.credDefId?.trim()) { throw new Error('credDefId is required.') }
 
     const credDefRow = await getCredentialDefinitionById(input.credDefId)
-    if (!credDefRow) throw new Error(`Credential definition not found: ${input.credDefId}`)
+    if (!credDefRow) { throw new Error(`Credential definition not found: ${input.credDefId}`) }
 
     const schemaRow = await getSchemaById(credDefRow.credentialDefinition.schemaId)
-    if (!schemaRow) throw new Error(`Schema not found: ${credDefRow.credentialDefinition.schemaId}`)
+    if (!schemaRow) { throw new Error(`Schema not found: ${credDefRow.credentialDefinition.schemaId}`) }
 
     // Predicate attribute names — these must NOT appear in requestedAttributes
     const predicateAttrNames = new Set((input.predicates ?? []).map(p => p.name))

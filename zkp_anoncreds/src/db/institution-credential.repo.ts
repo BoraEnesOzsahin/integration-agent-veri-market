@@ -12,7 +12,22 @@ export interface InstitutionCredentialRow {
   credential: Record<string, unknown>
 }
 
-function map(r: Record<string, any>): InstitutionCredentialRow {
+/** A InstitutionCredential row as pg returns it. */
+type InstitutionCredentialDbRow = {
+  key: string
+  institution_id: string
+  table_name: string
+  did: string
+  schema_id: string
+  cred_def_id: string
+  link_secret_id: string
+  held_credential_id: string
+  credential: Record<string, unknown>
+  created_at: Date
+  updated_at: Date
+}
+
+function map(r: InstitutionCredentialDbRow): InstitutionCredentialRow {
   return {
     key: r.key,
     institutionId: r.institution_id,
@@ -27,13 +42,13 @@ function map(r: Record<string, any>): InstitutionCredentialRow {
 }
 
 export async function getInstitutionCredentialByKey(key: string): Promise<InstitutionCredentialRow | null> {
-  const { rows } = await pool.query(`SELECT * FROM institution_credentials WHERE key=$1`, [key])
+  const { rows } = await pool.query<InstitutionCredentialDbRow>(`SELECT * FROM institution_credentials WHERE key=$1`, [key])
   return rows[0] ? map(rows[0]) : null
 }
 
 /** En son yayınlanan belge geçerlidir. */
 export async function getLatestInstitutionCredential(institutionId: string, tableName: string): Promise<InstitutionCredentialRow | null> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<InstitutionCredentialDbRow>(
     `SELECT * FROM institution_credentials WHERE institution_id=$1 AND table_name=$2 ORDER BY updated_at DESC LIMIT 1`,
     [institutionId, tableName],
   )
@@ -41,7 +56,7 @@ export async function getLatestInstitutionCredential(institutionId: string, tabl
 }
 
 export async function getInstitutionDid(institutionId: string): Promise<string | null> {
-  const { rows } = await pool.query(`SELECT did FROM institution_credentials WHERE institution_id=$1 LIMIT 1`, [institutionId])
+  const { rows } = await pool.query<{ did: string }>(`SELECT did FROM institution_credentials WHERE institution_id=$1 LIMIT 1`, [institutionId])
   return rows[0]?.did ?? null
 }
 
@@ -78,7 +93,7 @@ export async function savePredicateCommitment(institutionId: string, tableName: 
 }
 
 export async function getPredicateCommitment(institutionId: string, tableName: string, metric: string): Promise<PredicateCommitmentRow | null> {
-  const { rows } = await pool.query(
+  const { rows } = await pool.query<PredicateCommitmentRow>(
     `SELECT value, salt, commitment FROM predicate_commitments WHERE institution_id=$1 AND table_name=$2 AND metric=$3`,
     [institutionId, tableName, metric],
   )

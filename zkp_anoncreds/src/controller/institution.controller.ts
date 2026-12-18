@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'crypto'
-import { Request, Response } from 'express'
+import { createHash, randomUUID } from 'node:crypto'
+import type { Request, Response } from 'express'
 import { WalletService } from '../anoncreds/wallet-service'
 import { SchemaService } from '../anoncreds/schema-service'
 import { CredentialDefinitionService } from '../anoncreds/cred-def-service'
@@ -11,6 +11,8 @@ import { ReceptionService } from '../anoncreds/reception-service'
 import { PresentationRequestService } from '../anoncreds/presentation-request-service'
 import { PresentationService } from '../anoncreds/presentation-service'
 import { PredicateProofService } from '../anoncreds/predicate-proof-service'
+import { errorMessage } from './error-message'
+import { bodyOf, optionalJsonRecord, optionalPredicates, optionalText, optionalTextList, requiredText } from './request-body'
 import { saveCredentialDefinition, getCredentialDefinitionById } from '../db/cred-def.repo'
 import { getSchemaById } from '../db/schema.repo'
 import { getPresentationById } from '../db/presentation.repo'
@@ -30,7 +32,7 @@ const queues = new Map<string, Promise<unknown>>()
 function serialized<T>(key: string, job: () => Promise<T>): Promise<T> {
   const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(job)
   queues.set(key, next)
-  next.finally(() => { if (queues.get(key) === next) queues.delete(key) }).catch(() => undefined)
+  next.finally(() => { if (queues.get(key) === next) {queues.delete(key)} }).catch(() => undefined)
   return next
 }
 
@@ -53,15 +55,18 @@ export class InstitutionController {
 
   issueCredential = async (req: Request, res: Response) => {
     try {
-      const { institutionId, tableName, attributeValues } = req.body ?? {}
+      const body = bodyOf(req)
+      const institutionId = optionalText(body.institutionId, 'institutionId')
+      const tableName = optionalText(body.tableName, 'tableName')
+      const attributeValues = optionalJsonRecord(body.attributeValues, 'attributeValues')
       if (!institutionId || !tableName || !attributeValues || Object.keys(attributeValues).length === 0) {
         throw new Error('institutionId, tableName and attributeValues are required.')
       }
       // Aynı kurumun eşzamanlı yayınları sırayla işlenir: kimlik ve belge tanımı iki kez üretilmez
-      const result = await serialized(String(institutionId), () => this.issue(String(institutionId), String(tableName), attributeValues))
+      const result = await serialized(institutionId, () => this.issue(institutionId, tableName, attributeValues))
       res.json({ ok: true, ...result })
-    } catch (error: any) {
-      res.status(400).json({ ok: false, error: error.message })
+    } catch (error: unknown) {
+      res.status(400).json({ ok: false, error: errorMessage(error) })
     }
   }
 
@@ -74,7 +79,7 @@ export class InstitutionController {
     const hash = createHash('sha256').update(`${institutionId}|${tableName}|${names.join(',')}`).digest('hex').slice(0, 16)
     const key = `${institutionId}/${tableName}/${hash}`
 
-    let row = await getInstitutionCredentialByKey(key)
+    const row = await getInstitutionCredentialByKey(key)
     let did = row?.did ?? (await getInstitutionDid(institutionId))
     if (!did) {
       did = (await this.walletService.createWallet({ label: `institution-${institutionId}-${hash}` })).did
@@ -85,7 +90,7 @@ export class InstitutionController {
     // Eski sürümler bir kurumun bütün tablolarına aynı belge tanımı adını verirdi; ikinci tablonun tanımı
     // kaydedilmez, kanıt da başka tablonun şemasını arardı. Tanım bu tablonun şemasına ait değilse yeniden üretilir.
     const storedCredDef = credDefId ? await getCredentialDefinitionById(credDefId) : null
-    if (!schemaId || !storedCredDef || storedCredDef.credentialDefinition.schemaId !== schemaId) {
+    if (!schemaId || !credDefId || !storedCredDef || storedCredDef.credentialDefinition.schemaId !== schemaId) {
       const { schemaJson } = await this.schemaService.createSchema({
         issuerId: did,
         name: `verimarket-${hash}`,
@@ -105,19 +110,19 @@ export class InstitutionController {
       linkSecretId = (await this.linkSecretService.create({ label: `institution-${hash}-${randomUUID().slice(0, 8)}` })).id
     }
 
-    const offer = await this.offerService.createOffer({ credDefId: credDefId! })
-    const credRequest = await this.credRequestService.createRequest({ offerId: offer.id, linkSecretId: linkSecretId! })
+    const offer = await this.offerService.createOffer({ credDefId })
+    const credRequest = await this.credRequestService.createRequest({ offerId: offer.id, linkSecretId })
     const issued = await this.issuanceService.issue({ credentialRequestId: credRequest.id, attributeValues: values })
-    const held = await this.receptionService.receive({ issuedCredentialId: issued.id, linkSecretId: linkSecretId! })
+    const held = await this.receptionService.receive({ issuedCredentialId: issued.id, linkSecretId })
 
     await saveInstitutionCredential({
       key,
       institutionId,
       tableName,
       did,
-      schemaId: schemaId!,
-      credDefId: credDefId!,
-      linkSecretId: linkSecretId!,
+      schemaId,
+      credDefId,
+      linkSecretId,
       heldCredentialId: held.id,
       credential: held.credentialJson,
     })
@@ -131,18 +136,22 @@ export class InstitutionController {
    */
   commit = async (req: Request, res: Response) => {
     try {
-      const { institutionId, tableName, metric, value } = req.body ?? {}
-      if (!institutionId || !tableName || !metric || value === undefined || !/^-?\d{1,19}$/.test(String(value))) {
+      const body = bodyOf(req)
+      const institutionId = optionalText(body.institutionId, 'institutionId')
+      const tableName = optionalText(body.tableName, 'tableName')
+      const metric = optionalText(body.metric, 'metric')
+      const value = optionalText(body.value, 'value')
+      if (!institutionId || !tableName || !metric || value === undefined || !/^-?\d{1,19}$/.test(value)) {
         throw new Error('institutionId, tableName, metric and an integer value are required.')
       }
       const committed = await serialized(`${institutionId}/${tableName}/${metric}`, async () => {
-        const c = await this.predicateProofService.commit(String(value))
-        await savePredicateCommitment(String(institutionId), String(tableName), String(metric), c)
+        const c = await this.predicateProofService.commit(value)
+        await savePredicateCommitment(institutionId, tableName, metric, c)
         return c
       })
       res.json({ ok: true, commitment: committed.commitment })
-    } catch (error: any) {
-      res.status(400).json({ ok: false, error: error.message })
+    } catch (error: unknown) {
+      res.status(400).json({ ok: false, error: errorMessage(error) })
     }
   }
 
@@ -151,8 +160,17 @@ export class InstitutionController {
    * değerinin ve tuzunun gizli girdisi olur. Motor 127.0.0.1'i dinler, tuz makineden çıkmaz.
    */
   getOpening = async (req: Request, res: Response) => {
-    const { institutionId, tableName, metric } = req.body ?? {}
-    const stored = await getPredicateCommitment(String(institutionId), String(tableName), String(metric))
+    const body = bodyOf(req)
+    let institutionId: string, tableName: string, metric: string
+    try {
+      // Eksik alan hiçbir kayda uymaz: önceki gibi 404 döner
+      institutionId = optionalText(body.institutionId, 'institutionId') ?? ''
+      tableName = optionalText(body.tableName, 'tableName') ?? ''
+      metric = optionalText(body.metric, 'metric') ?? ''
+    } catch (error: unknown) {
+      return res.status(400).json({ ok: false, error: errorMessage(error) })
+    }
+    const stored = await getPredicateCommitment(institutionId, tableName, metric)
     if (!stored) {
       return res.status(404).json({ ok: false, code: 'NO_COMMITMENT', error: 'Bu sütun için yayınlanmış taahhüt yok.' })
     }
@@ -165,18 +183,26 @@ export class InstitutionController {
    */
   createPredicateProof = async (req: Request, res: Response) => {
     try {
-      const { institutionId, tableName, metric, commitment, comparator, limit, nonce } = req.body ?? {}
+      const body = bodyOf(req)
+      // Eksik alan hiçbir kayda uymaz: önceki gibi 404 / 409 döner
+      const institutionId = optionalText(body.institutionId, 'institutionId') ?? ''
+      const tableName = optionalText(body.tableName, 'tableName') ?? ''
+      const metric = optionalText(body.metric, 'metric') ?? ''
+      const commitment = optionalText(body.commitment, 'commitment')
+      const comparator = optionalText(body.comparator, 'comparator') ?? ''
+      const limit = requiredText(body.limit, 'limit')
+      const nonce = requiredText(body.nonce, 'nonce')
       const stored = await getPredicateCommitment(institutionId, tableName, metric)
       if (!stored) {
         return res.status(404).json({ ok: false, code: 'NO_COMMITMENT', error: 'Bu sütun için yayınlanmış taahhüt yok.' })
       }
-      if (stored.commitment !== String(commitment)) {
+      if (stored.commitment !== commitment) {
         return res.status(409).json({ ok: false, code: 'COMMITMENT_REPLACED', error: 'Taahhüt kanıttan önce yenilendi.' })
       }
-      const { proof, publicSignals } = await this.predicateProofService.prove({ ...stored, comparator, limit: String(limit), nonce: String(nonce) })
+      const { proof, publicSignals } = await this.predicateProofService.prove({ ...stored, comparator, limit, nonce })
       res.json({ ok: true, proof, publicSignals })
-    } catch (error: any) {
-      res.status(422).json({ ok: false, code: 'NOT_PROVABLE', error: error.message })
+    } catch (error: unknown) {
+      res.status(422).json({ ok: false, code: 'NOT_PROVABLE', error: errorMessage(error) })
     }
   }
 
@@ -184,7 +210,13 @@ export class InstitutionController {
     let presentationRequestId: string | undefined
     let presentationId: string | null = null
     try {
-      const { institutionId, tableName, nonce, predicates, revealedAttributes } = req.body ?? {}
+      const body = bodyOf(req)
+      // Eksik kimlik hiçbir belgeye uymaz: önceki gibi 404 döner
+      const institutionId = optionalText(body.institutionId, 'institutionId') ?? ''
+      const tableName = optionalText(body.tableName, 'tableName') ?? ''
+      const nonce = optionalText(body.nonce, 'nonce')
+      const predicates = optionalPredicates(body.predicates)
+      const revealedAttributes = optionalTextList(body.revealedAttributes, 'revealedAttributes')
       const row = await getLatestInstitutionCredential(institutionId, tableName)
       if (!row) {
         return res.status(404).json({ ok: false, code: 'NO_CREDENTIAL', error: 'Bu tablo için yayınlanmış belge yok.' })
@@ -226,9 +258,9 @@ export class InstitutionController {
           credentialDefinition: credDefRow?.credentialDefinition,
         },
       })
-    } catch (error: any) {
+    } catch (error: unknown) {
       // Kimlik kanıtı değere bağlı değildir: buradaki hata veri değişikliği değil, belge veya motor hatasıdır
-      res.status(500).json({ ok: false, code: 'PROOF_FAILED', error: error.message })
+      res.status(500).json({ ok: false, code: 'PROOF_FAILED', error: errorMessage(error) })
     } finally {
       if (presentationRequestId) {
         await deleteProofRecords(presentationId, presentationRequestId).catch(() => undefined)
