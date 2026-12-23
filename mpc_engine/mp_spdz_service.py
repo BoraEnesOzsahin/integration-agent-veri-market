@@ -167,9 +167,9 @@ RING_BITS = 128
 RATIO_RING_BITS = 192
 MASK_LIMB_BITS = 62  # MP-SPDZ metin girdisi işaretli 64 bit; büyük maske parçalar halinde okunur
 MASK_LIMBS = {True: 3, False: 5}  # halka 128 veya 192 bit, alan 255 bit: maske sonucu istatistiksel olarak gizler
-# Sorgu anlamı (qs2): Query-to-Crypto, koordinatör, ajan ve tarayıcıyla aynı kurallar. Hepsi
+# Sorgu anlamı (qs3): Query-to-Crypto, koordinatör, ajan ve tarayıcıyla aynı kurallar. Hepsi
 # ../query-semantics/query-semantics.json vektörlerini birebir üretmelidir (tests/test_semantics.py, tests/test_parties.py).
-QUERY_SEMANTICS_VERSION = "qs2"
+QUERY_SEMANTICS_VERSION = "qs3"
 # Oran eşiği bölünmeden, kesin karşılaştırılır: pay x 10^4 ile karşılaştırma değeri (eşik x 10^4) x payda.
 RATIO_THRESHOLD_SCALE = 10 ** 4
 THRESHOLD_UNDEFINED = 2  # eşik sorgusunda "payda sıfır" cevabı (0 hayır, 1 evet)
@@ -180,6 +180,11 @@ FIXED_TOTAL_BITS = 62
 RATIO_UNDEFINED = 2 ** 62  # oran çıktısında "payda sıfır" işareti; geçerli sonuç (< 2^61) aralığının dışındadır
 INPUT_BOUNDS = {"SUM": 2 ** 62, "PRODUCT": 2 ** 40, "RATIO": 2 ** 33}
 MAX_PRODUCT_PARTIES = 5  # 40 bit * 5 = 200 bit; karşılaştırma -F 200 ile çalışır
+INTEGER_THRESHOLD_BOUND = 10 ** 18  # toplam eşiği ve çarpım eşiğinin alt sınırı (|eşik| < 10^18)
+# Karşılaştırma değeri devreye 62 bitlik parçalarla, ofsetle negatif olmayan sayı olarak girer: çarpım eşiği 2^200'e kadar çıkar.
+LIMIT_LIMBS = 4
+LIMIT_OFFSET = 1 << 201
+assert LIMIT_OFFSET % (1 << RATIO_RING_BITS) == 0 and LIMIT_OFFSET % (1 << RING_BITS) == 0
 COMPARATORS = {">", ">=", "<", "<="}
 
 # Girdi tutarlılığı kontrolü: her kurumun MPC girdisi, yayınladığı Poseidon taahhüdüne ait olmalıdır.
@@ -191,6 +196,29 @@ INPUT_REJECTED_TAG = "AYROTEK_VERIMARKET_INPUT_REJECTED:"
 LIMIT_REJECTED_TAG = "AYROTEK_VERIMARKET_LIMIT_REJECTED:"
 with open(os.path.join(BASE_DIR, "poseidon_t3.json")) as _fh:
     POSEIDON = json.load(_fh)
+
+
+def compare_bound(op, n):
+    """Karşılaştırma değerinin mutlak sınırı (hariç). Toplamda 10^18, çarpımda max(10^18, 2^40^n): n kurumun olabilecek en büyük
+    çarpımı. Oranda karşılaştırma değeri eşik x 10^4'tür (en fazla 15 basamak); 2^62 sınırı devre genişliği içindir."""
+    if op == "PRODUCT":
+        if not 1 <= n <= MAX_PRODUCT_PARTIES:
+            raise ValueError("Çarpım en fazla %d kurumla yapılabilir." % MAX_PRODUCT_PARTIES)
+        return max(INTEGER_THRESHOLD_BOUND, INPUT_BOUNDS["PRODUCT"] ** n)
+    return INTEGER_THRESHOLD_BOUND if op == "SUM" else 2 ** 62
+
+
+def check_compare_value(q, n):
+    if q["output"] == "THRESHOLD" and abs(q["compareValue"]) >= compare_bound(q["operation"], n):
+        raise ValueError("Eşik değeri %d kurum için izin verilen aralığın dışında." % n)
+
+
+def limit_limbs(c):
+    """Karşılaştırma değeri + ofset, en anlamlı parça önce; devre ofseti geri çıkarır."""
+    v = c + LIMIT_OFFSET
+    if not 0 <= v < (1 << (MASK_LIMB_BITS * LIMIT_LIMBS)):
+        raise ValueError("Eşik değeri izin verilen aralığın dışında.")
+    return [(v >> (MASK_LIMB_BITS * k)) & (2 ** MASK_LIMB_BITS - 1) for k in reversed(range(LIMIT_LIMBS))]
 
 
 def parse_query(body):
@@ -207,7 +235,7 @@ def parse_query(body):
         if comparator not in COMPARATORS:
             raise ValueError("Desteklenmeyen karşılaştırma: %s" % comparator)
         compare_value = int(body.get("compareValue", 0))
-        if abs(compare_value) >= 2 ** 62:
+        if abs(compare_value) >= compare_bound(op, MAX_PRODUCT_PARTIES):
             raise ValueError("Eşik değeri izin verilen aralığın dışında.")
     return {"operation": op, "output": output, "comparator": comparator, "compareValue": compare_value,
             "inputCheck": bool(body.get("inputCheck", False))}
@@ -297,7 +325,13 @@ def masked_circuit_source(n, ring, q):
         # Eşik devreye gömülmez: her yeni eşikte yeniden derleme olmaz. Her taraf, imzaladığı eşikten kendi hesapladığı
         # karşılaştırma değerini girer; değerler açılıp karşılaştırılır. Tek bir taraf eşiği değiştirip cevabı çeviremez:
         # farklı bir değer girerse sonuç açılmaz. Eşik gizli değildir, kurumların hepsi onu imzalar.
-        lines += ["limits = [sint.get_input_from(i) for i in range(%d)]" % n,
+        lines += ["def read_limit(i):",
+                  "    v = sint.get_input_from(i)",
+                  "    for _ in range(%d):" % (LIMIT_LIMBS - 1),
+                  "        v = v * %d + sint.get_input_from(i)" % (1 << MASK_LIMB_BITS),
+                  # Halkada (2^128 veya 2^192) ofset 2^201 sıfıra denktir: parçaların toplamı zaten c mod 2^k'dır
+                  "    return v" if ring else "    return v - %d" % LIMIT_OFFSET,
+                  "limits = [read_limit(i) for i in range(%d)]" % n,
                   "opened_limits = [x.reveal() for x in limits]",
                   "limit_bad = [cint(0)] + [(opened_limits[i] != opened_limits[0]) for i in range(1, %d)]" % n,
                   "total_limit_bad = sum(limit_bad)",
@@ -347,10 +381,10 @@ def gated(condition, then_lines, else_lines):
 
 def comparison_bits(q, n):
     """Alanda karşılaştırmanın bit genişliği (-F): karşılaştırılan farkın en büyük mutlak değeri, işaret biti ile sığmalı.
-    Karşılaştırma değeri |c| < 2^62 (parse_query). Halkada karşılaştırma halkanın tamamıyla yapılır, bu değer kullanılmaz."""
+    Karşılaştırma değeri |c| < compare_bound. Halkada karşılaştırma halkanın tamamıyla yapılır, bu değer kullanılmaz."""
     if q["output"] != "THRESHOLD":
         return 64
-    bound, limit = INPUT_BOUNDS[q["operation"]], 2 ** 62
+    bound, limit = INPUT_BOUNDS[q["operation"]], max(2 ** 62, compare_bound(q["operation"], n))
     if q["operation"] == "SUM":
         largest = n * bound + limit
     elif q["operation"] == "PRODUCT":
@@ -369,6 +403,7 @@ def ensure_masked_compiled(n, protocol, q, timeout=COMPILE_TIMEOUT):
         raise ValueError("Girdi kontrolü halka protokolünde yapılamaz.")
     if q["operation"] == "PRODUCT" and n > MAX_PRODUCT_PARTIES:
         raise ValueError("Çarpım en fazla %d kurumla yapılabilir." % MAX_PRODUCT_PARTIES)
+    check_compare_value(q, n)
     source = masked_circuit_source(n, ring, q)
     if ring:
         field_args = ["-R", str(ring_bits(q))]
@@ -427,7 +462,7 @@ def run_masked_party(binary, protocol, data, pid, n, corrupt, value, denominator
         raise ValueError("Maske beklenen aralıkta değil.")
     inputs = [value] + ([denominator] if q["operation"] == "RATIO" else [])
     if q["output"] == "THRESHOLD":
-        inputs.append(q["compareValue"])
+        inputs += limit_limbs(q["compareValue"])
     inputs += limbs
     if q["inputCheck"]:
         cols = 2 if q["operation"] == "RATIO" else 1

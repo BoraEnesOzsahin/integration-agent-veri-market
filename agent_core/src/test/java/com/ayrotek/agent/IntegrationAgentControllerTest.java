@@ -61,12 +61,12 @@ class IntegrationAgentControllerTest {
     @Test
     void unsignedQueriesAreRejected() throws Exception {
         String query = """
-                {"init":{"jobId":"j1","partyId":1,"plan":"plan1|qs2|LOCAL_SINGLE_NODE|1|1|0|t|m||SUM|VALUE|||"}}
+                {"init":{"jobId":"j1","partyId":1,"plan":"plan1|qs3|LOCAL_SINGLE_NODE|1|1|0|t|m||SUM|THRESHOLD|>=|1|1"}}
                 """;
         mockMvc.perform(post("/api/v1/agent/mpc/engine/prepare").contentType(MediaType.APPLICATION_JSON).content(query))
                 .andExpect(status().isForbidden());
         String prepare = """
-                {"init":{"jobId":"j2","partyId":1,"plan":"plan1|qs2|MPC_SEMI2K|2|2|0|t|m||SUM|VALUE|||"}}
+                {"init":{"jobId":"j2","partyId":1,"plan":"plan1|qs3|MPC_SEMI2K|2|2|0|t|m||SUM|VALUE|||"}}
                 """;
         mockMvc.perform(post("/api/v1/agent/mpc/engine/prepare").contentType(MediaType.APPLICATION_JSON).content(prepare))
                 .andExpect(status().isForbidden());

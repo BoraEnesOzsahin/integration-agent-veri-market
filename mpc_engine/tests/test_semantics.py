@@ -49,6 +49,26 @@ class SemanticsTest(unittest.TestCase):
                 q = svc.parse_query({"operation": t["operation"], "outputMode": "THRESHOLD", "comparator": ">=",
                                      "compareValue": t["compareValue"]})
                 self.assertEqual(int(t["compareValue"]), q["compareValue"], t)
+                if 2 <= t["parties"] and (t["operation"] != "PRODUCT" or t["parties"] <= svc.MAX_PRODUCT_PARTIES):
+                    svc.check_compare_value(q, t["parties"])
+                    limbs = svc.limit_limbs(q["compareValue"])
+                    v = 0
+                    for l in limbs:
+                        self.assertTrue(0 <= l < 2 ** svc.MASK_LIMB_BITS, t)
+                        v = v * 2 ** svc.MASK_LIMB_BITS + l
+                    self.assertEqual(q["compareValue"], v - svc.LIMIT_OFFSET, t)
+
+    def test_product_threshold_follows_the_number_of_institutions(self):
+        # Geçerli biçimde ama o kurum sayısı için aralık dışında olan çarpım eşikleri motorda da reddedilir
+        for t in V["thresholdValues"]:
+            if t["operation"] == "PRODUCT" and not t["valid"] and 2 <= t["parties"] <= svc.MAX_PRODUCT_PARTIES:
+                if not t["value"].lstrip("-").isdigit():
+                    continue  # biçim hatası: ajan ve Query-to-Crypto reddeder, motora yalnızca tam sayı gelir
+                c = int(t["value"])
+                q = {"operation": "PRODUCT", "output": "THRESHOLD", "compareValue": c}
+                with self.assertRaises(ValueError, msg=str(t)):
+                    svc.check_compare_value(q, t["parties"])
+        self.assertEqual(V["constants"]["integerThresholdBound"], str(svc.INTEGER_THRESHOLD_BOUND))
 
     def test_every_result_shape_generates_a_circuit(self):
         for r in V["results"]:

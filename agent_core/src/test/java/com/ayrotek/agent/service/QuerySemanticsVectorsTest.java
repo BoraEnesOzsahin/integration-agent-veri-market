@@ -66,12 +66,25 @@ class QuerySemanticsVectorsTest {
         for (JsonNode t : V.path("thresholdValues")) {
             String op = t.path("operation").asText();
             String value = t.path("value").asText();
-            assertEquals(t.path("valid").asBoolean(), QuerySemantics.validThresholdValue(op, value), t.toString());
+            int parties = t.path("parties").asInt();
+            assertEquals(t.path("valid").asBoolean(), QuerySemantics.validThresholdValue(op, value, parties), t.toString());
             if (t.path("valid").asBoolean()) {
-                assertEquals(new BigInteger(t.path("compareValue").asText()), QuerySemantics.compareValue(op, value), t.toString());
+                assertEquals(new BigInteger(t.path("compareValue").asText()), QuerySemantics.compareValue(op, value, parties), t.toString());
             } else {
-                assertThrows(IllegalArgumentException.class, () -> QuerySemantics.compareValue(op, value), t.toString());
+                assertThrows(IllegalArgumentException.class, () -> QuerySemantics.compareValue(op, value, parties), t.toString());
             }
+        }
+    }
+
+    /** Tek kurumda değer, kurumun ham verisidir: yalnızca eşik çıktısı. */
+    @Test
+    void valueOutputNeedsTwoInstitutions() {
+        assertEquals(V.path("constants").path("minValueParties").asInt(), QuerySemantics.MIN_VALUE_PARTIES);
+        assertEquals(V.path("constants").path("integerThresholdBound").asText(), QuerySemantics.INTEGER_THRESHOLD_BOUND.toString());
+        assertEquals(V.path("constants").path("maxThresholdDigits").asInt(), QuerySemantics.MAX_THRESHOLD_DIGITS);
+        for (JsonNode o : V.path("outputs")) {
+            boolean value = o.path("outputMode").asText().equals("VALUE");
+            assertEquals(o.path("allowed").asBoolean(), !value || QuerySemantics.valueOutputAllowed(o.path("parties").asInt()), o.toString());
         }
     }
 
@@ -90,7 +103,7 @@ class QuerySemanticsVectorsTest {
             }
             BigInteger got;
             if (r.path("outputMode").asText().equals("THRESHOLD")) {
-                BigInteger cv = QuerySemantics.compareValue(op, r.path("thresholdValue").asText());
+                BigInteger cv = QuerySemantics.compareValue(op, r.path("thresholdValue").asText(), r.path("values").size());
                 assertEquals(r.path("compareValue").asText(), cv.toString(), r.toString());
                 got = QuerySemantics.thresholdResult(op, r.path("comparator").asText(), cv, a, b);
             } else {

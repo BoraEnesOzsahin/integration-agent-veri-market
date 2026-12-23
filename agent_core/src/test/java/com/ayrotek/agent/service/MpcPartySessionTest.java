@@ -261,26 +261,42 @@ class MpcPartySessionTest {
         assertEquals(1, engine.runs.size());
     }
 
-    /** Tek kurum aynı akıştan geçer: aynı bildirimler, aynı plan denetimi, MP-SPDZ yerine yerel motor; sonuç maskeli açılır. */
+    /** Tek kurum aynı akıştan geçer: aynı bildirimler, aynı plan denetimi, MP-SPDZ yerine yerel motor; cevap maskeli açılır. */
     @Test
     void oneInstitutionRunsThroughTheSameFlowWithTheLocalEngine() throws Exception {
-        AgentEnginePrepareResponse prepared = session.prepare(prepareRequest("q-20", 1, 1));
+        String threshold = localThresholdPlan(">=", "100");
+        AgentEnginePrepareResponse prepared = session.prepare(prepareRequest("q-20", 1, 1, threshold));
         assertEquals("", prepared.certPem());
         AgentEngineRunResponse result = session.run(runRequest("q-20", "", 1, Map.of(1, ""), 0, 0, null));
         assertTrue(engine.prepares.isEmpty() && engine.runs.isEmpty(), "tek kurumda MP-SPDZ motoru çağrılmaz");
-        assertEquals(BigInteger.valueOf(100), openLocal(result));
-        assertNull(result.predicateProof(), "değer sorgusunda koşul kanıtı yok");
-        assertEquals(List.of(SignedStatements.attestation(INSTITUTION, "q-20", 1, SignedStatements.sha256Hex(plan(1)), CONSUMER_KEY,
+        assertEquals(BigInteger.ONE, openLocal(result), "100 >= 100");
+        assertNull(result.predicateProof(), "nonce yoksa koşul kanıtı yok");
+        assertEquals(List.of(SignedStatements.attestation(INSTITUTION, "q-20", 1, SignedStatements.sha256Hex(threshold), CONSUMER_KEY,
                 "encrypted-mask", result.maskedResult(), "")), attested);
         // Aynı imzalı iş ikinci kez hazırlanıp çalıştırılamaz
-        assertEquals(403, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-20", 1, 1)))));
+        assertEquals(403, status(assertThrows(ResponseStatusException.class,
+                () -> session.prepare(prepareRequest("q-20", 1, 1, threshold)))));
+    }
+
+    /** Tek kurumda değer, kurumun ham verisidir: kurum değer planını kabul etmez, motor hiç çağrılmaz, hiçbir şey imzalanmaz. */
+    @Test
+    void oneInstitutionNeverReleasesItsValue() throws Exception {
+        assertEquals(400, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-23", 1, 1)))));
+        String ratio = String.join("|", "plan1", QuerySemantics.VERSION, "LOCAL_SINGLE_NODE", "1", "1", "0", TABLE, METRIC, "gelir",
+                "RATIO", "VALUE", "", "", "");
+        assertEquals(400, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-24", 1, 1, ratio)))));
+        assertTrue(engine.prepares.isEmpty() && engine.runs.isEmpty() && attested.isEmpty());
+    }
+
+    private static String localThresholdPlan(String comparator, String value) {
+        return String.join("|", "plan1", QuerySemantics.VERSION, "LOCAL_SINGLE_NODE", "1", "1", "0", TABLE, METRIC, "", "SUM",
+                "THRESHOLD", comparator, value, value);
     }
 
     /** Tek kurumlu eşik sorgusu: cevap maskeli açılır, koşul kanıtı yayınlanmış taahhüde ve tüketicinin nonce'una bağlanır. */
     @Test
     void oneInstitutionThresholdQueryCarriesThePredicateProof() throws Exception {
-        String threshold = String.join("|", "plan1", QuerySemantics.VERSION, "LOCAL_SINGLE_NODE", "1", "1", "0", TABLE, METRIC, "", "SUM",
-                "THRESHOLD", ">", "150", "150");
+        String threshold = localThresholdPlan(">", "150");
         session.prepare(prepareRequest("q-21", 1, 1, threshold));
         AgentEngineRunResponse result = session.run(runRequest("q-21", "", 1, Map.of(1, ""), 0, 0, "123456"));
         assertEquals(BigInteger.ZERO, openLocal(result), "100 > 150 değil");

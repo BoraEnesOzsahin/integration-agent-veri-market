@@ -5,13 +5,22 @@ import java.math.BigInteger;
 import java.util.List;
 
 /**
- * Sorgu anlamı (qs2), kurum ajanındaki uygulaması. Query-to-Crypto, koordinatör, MP-SPDZ motoru ve tüketicinin tarayıcısı aynı
+ * Sorgu anlamı (qs3), kurum ajanındaki uygulaması. Query-to-Crypto, koordinatör, MP-SPDZ motoru ve tüketicinin tarayıcısı aynı
  * kuralları ayrı ayrı uygular; hepsi ../query-semantics/query-semantics.json içindeki ortak test vektörlerini birebir üretmelidir.
  * Kurum, sürümü ve karşılaştırma değerini imzalar: farklı sürümdeki taraflarla hesaplanmış sonuç tarayıcıda kabul edilmez.
  */
 public final class QuerySemantics {
 
-    public static final String VERSION = "qs2";
+    public static final String VERSION = "qs3";
+    /** Değer çıktısı için gereken en az kurum sayısı: tek kurumda değer, kurumun ham verisidir ve hiç açılmaz. */
+    public static final int MIN_VALUE_PARTIES = 2;
+    /** Çarpımda kurum girdisinin sınırı (|x| &lt; 2^40) ve en fazla kurum sayısı. */
+    public static final BigInteger PRODUCT_INPUT_BOUND = BigInteger.ONE.shiftLeft(40);
+    public static final int MAX_PRODUCT_PARTIES = 5;
+    /** Toplam eşiğinin ve çarpım eşiğinin alt sınırı olan mutlak değer sınırı: 10^18. */
+    public static final BigInteger INTEGER_THRESHOLD_BOUND = BigInteger.TEN.pow(18);
+    /** Tam sayı eşiğinde en fazla basamak: 2^200 (beş kurumun en büyük çarpımı) 61 basamaktır. */
+    public static final int MAX_THRESHOLD_DIGITS = 61;
     /** Oran değeri 24 kesir bitiyle sabit noktalıdır. */
     public static final BigInteger FIXED_SCALE = BigInteger.ONE.shiftLeft(24);
     /** Oran değerinde "payda sıfır" işareti; geçerli sonuç aralığının dışındadır. */
@@ -71,14 +80,40 @@ public final class QuerySemantics {
         return "MPC_SHAMIR".equals(protocol);
     }
 
-    /** Oranda en fazla 11 tam ve 4 ondalık basamak; diğerlerinde en fazla 18 basamaklı tam sayı. */
-    public static boolean validThresholdValue(String operation, String value) {
-        return value != null && value.matches("RATIO".equals(operation) ? "^-?\\d{1,11}(\\.\\d{1,4})?$" : "^-?\\d{1,18}$");
+    /** Değer (VALUE) çıktısı yalnızca en az iki kurumla açılır; tek kurum yalnızca eşik (evet / hayır) sorgusuna cevap verir. */
+    public static boolean valueOutputAllowed(int parties) {
+        return parties >= MIN_VALUE_PARTIES;
+    }
+
+    /**
+     * Tam sayı eşiğinin mutlak değer sınırı (hariç): toplamda 10^18; çarpımda max(10^18, 2^40^n), yani n kurumun olabilecek en büyük
+     * çarpımı. Çarpımda kurum sayısı 1..MAX_PRODUCT_PARTIES dışındaysa sınır yoktur (null).
+     */
+    public static BigInteger thresholdBound(String operation, int parties) {
+        if ("PRODUCT".equals(operation)) {
+            return parties < 1 || parties > MAX_PRODUCT_PARTIES ? null : INTEGER_THRESHOLD_BOUND.max(PRODUCT_INPUT_BOUND.pow(parties));
+        }
+        return INTEGER_THRESHOLD_BOUND;
+    }
+
+    /**
+     * Oranda en fazla 11 tam ve 4 ondalık basamak. Toplam ve çarpımda en fazla 61 basamaklı tam sayı, |değer| &lt;
+     * {@link #thresholdBound}.
+     */
+    public static boolean validThresholdValue(String operation, String value, int parties) {
+        if (value == null) {
+            return false;
+        }
+        if ("RATIO".equals(operation)) {
+            return value.matches("^-?\\d{1,11}(\\.\\d{1,4})?$");
+        }
+        BigInteger bound = thresholdBound(operation, parties);
+        return bound != null && value.matches("^-?\\d{1," + MAX_THRESHOLD_DIGITS + "}$") && new BigInteger(value).abs().compareTo(bound) < 0;
     }
 
     /** Devrenin karşılaştırdığı tam sayı: oranda eşik x 10^4 (kesin), diğerlerinde eşiğin kendisi. */
-    public static BigInteger compareValue(String operation, String thresholdValue) {
-        if (!validThresholdValue(operation, thresholdValue)) {
+    public static BigInteger compareValue(String operation, String thresholdValue, int parties) {
+        if (!validThresholdValue(operation, thresholdValue, parties)) {
             throw new IllegalArgumentException("Eşik değeri geçersiz: " + thresholdValue);
         }
         BigDecimal value = new BigDecimal(thresholdValue);

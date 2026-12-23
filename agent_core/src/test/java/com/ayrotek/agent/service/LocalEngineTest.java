@@ -43,8 +43,14 @@ class LocalEngineTest {
             boolean threshold = r.path("outputMode").asText().equals("THRESHOLD");
             MpcEngine.Query q = new MpcEngine.Query(op, r.path("outputMode").asText(), threshold ? r.path("comparator").asText() : null,
                     threshold ? r.path("compareValue").asText() : null);
-            String masked = engine.run(new MpcEngine.Run("q", 1, 1, 1, "", q, a, b, false, List.of(), List.of(), mask, List.of("h"),
-                    Map.of(1, ""), 0, 0), Duration.ofSeconds(1));
+            MpcEngine.Run run = new MpcEngine.Run("q", 1, 1, 1, "", q, a, b, false, List.of(), List.of(), mask, List.of("h"),
+                    Map.of(1, ""), 0, 0);
+            if (!threshold) {
+                // Tek kurumda değer, kurumun ham verisidir: motor üretmez
+                assertThrows(IllegalArgumentException.class, () -> engine.run(run, Duration.ofSeconds(1)), r.toString());
+                continue;
+            }
+            String masked = engine.run(run, Duration.ofSeconds(1));
             assertEquals(new BigInteger(r.path("result").asText()), open(new BigInteger(masked), mask), r.toString());
             assertTrue(new BigInteger(masked).signum() >= 0 && new BigInteger(masked).compareTo(M) < 0, "açılan değer modülün içinde");
         }

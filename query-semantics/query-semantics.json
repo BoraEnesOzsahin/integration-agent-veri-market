@@ -1,5 +1,5 @@
 {
-  "version": "qs2",
+  "version": "qs3",
   "description": "Query semantics shared by Query-to-Crypto, the coordinator, the agent, the MP-SPDZ engine and the consumer's browser. Every implementation keeps its own code and must reproduce these vectors exactly. Change the version whenever a rule changes; institutions sign it.",
   "constants": {
     "fixedScaleBits": 24,
@@ -18,14 +18,19 @@
       "semi2k": "340282366920938463463374607431768211456",
       "malicious-shamir": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
-    "ratioValueTolerance": 1
+    "ratioValueTolerance": 1,
+    "minValueParties": 2,
+    "integerThresholdBound": "1000000000000000000",
+    "maxThresholdDigits": 61
   },
   "rules": {
     "compareValue": "RATIO: threshold value x 10^4, exact (at most 4 decimals). SUM and PRODUCT: the threshold value itself.",
     "ratioThreshold": "Exact: SUM(a)/SUM(b) compared with the threshold as rationals, i.e. (SUM(a) x 10^4 - compareValue x SUM(b)) x sign(SUM(b)) against 0. SUM(b) = 0 gives thresholdUndefinedResult.",
     "ratioValue": "SUM(a) x 2^24 / SUM(b) truncated toward zero; MPC may differ by ratioValueTolerance. SUM(b) = 0 gives ratioUndefinedValue. Shown rounded to 4 decimals.",
     "protocol": "1 institution: LOCAL_SINGLE_NODE (reconstruction threshold 1, no input check; computed by the institution itself, no MPC engine). 2: MPC_SEMI2K (reconstruction threshold 2, no input check). 3 or more: MPC_SHAMIR (reconstruction threshold floor((n-1)/2)+1, input check against published commitments).",
-    "outputEncoding": "Every protocol opens the result + the sum of every institution's mask, modulo outputModulus (local and semi2k 2^128, malicious-shamir BN254); each institution encrypts its own mask to the consumer, who subtracts them and reads values above modulus/2 as negative."
+    "outputEncoding": "Every protocol opens the result + the sum of every institution's mask, modulo outputModulus (local and semi2k 2^128, malicious-shamir BN254); each institution encrypts its own mask to the consumer, who subtracts them and reads values above modulus/2 as negative.",
+    "valueOutput": "VALUE output needs at least minValueParties institutions: from one institution the value is that institution's raw data, which is never disclosed. One institution answers THRESHOLD queries only.",
+    "thresholdValue": "RATIO: at most 11 integer and 4 decimal digits. SUM and PRODUCT: an integer of at most maxThresholdDigits digits with |value| < bound; SUM bound integerThresholdBound (10^18), PRODUCT bound max(10^18, inputBounds.PRODUCT^n) for n institutions (1 <= n <= maxProductParties), i.e. the largest possible product. The engine reads the compare value in 62-bit limbs."
   },
   "parties": [
     {
@@ -115,137 +120,272 @@
   "thresholdValues": [
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "0.1",
       "valid": true,
       "compareValue": "1000"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "0.3333",
       "valid": true,
       "compareValue": "3333"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "-1.5",
       "valid": true,
       "compareValue": "-15000"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "99999999999.9999",
       "valid": true,
       "compareValue": "999999999999999"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "0",
       "valid": true,
       "compareValue": "0"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "-0.0",
       "valid": true,
       "compareValue": "0"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "007.25",
       "valid": true,
       "compareValue": "72500"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "8589934591",
       "valid": true,
       "compareValue": "85899345910000"
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "0.33333",
       "valid": false
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "100000000000",
       "valid": false
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": ".5",
       "valid": false
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "1.",
       "valid": false
     },
     {
       "operation": "RATIO",
+      "parties": 3,
       "value": "1e3",
       "valid": false
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "1000000",
       "valid": true,
       "compareValue": "1000000"
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "-5",
       "valid": true,
       "compareValue": "-5"
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "999999999999999999",
       "valid": true,
       "compareValue": "999999999999999999"
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "-999999999999999999",
       "valid": true,
       "compareValue": "-999999999999999999"
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "007",
       "valid": true,
       "compareValue": "7"
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "1.5",
       "valid": false
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "1000000000000000000",
       "valid": false
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "+5",
       "valid": false
     },
     {
       "operation": "SUM",
+      "parties": 3,
       "value": "",
       "valid": false
     },
     {
       "operation": "PRODUCT",
+      "parties": 3,
       "value": "42",
       "valid": true,
       "compareValue": "42"
     },
     {
       "operation": "PRODUCT",
+      "parties": 3,
       "value": "0.5",
       "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 1,
+      "value": "999999999999999999",
+      "valid": true,
+      "compareValue": "999999999999999999"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 1,
+      "value": "1000000000000000000",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 1,
+      "value": "1099511627776",
+      "valid": true,
+      "compareValue": "1099511627776"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 2,
+      "value": "1208925819614629174706175",
+      "valid": true,
+      "compareValue": "1208925819614629174706175"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 2,
+      "value": "1208925819614629174706176",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 2,
+      "value": "-1208925819614629174706175",
+      "valid": true,
+      "compareValue": "-1208925819614629174706175"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "80000000000000000000",
+      "valid": true,
+      "compareValue": "80000000000000000000"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "1329227995784915872903807060280344575",
+      "valid": true,
+      "compareValue": "1329227995784915872903807060280344575"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "1329227995784915872903807060280344576",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 5,
+      "value": "1606938044258990275541962092341162602522202993782792835301375",
+      "valid": true,
+      "compareValue": "1606938044258990275541962092341162602522202993782792835301375"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 5,
+      "value": "1606938044258990275541962092341162602522202993782792835301376",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 6,
+      "value": "42",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "0",
+      "valid": true,
+      "compareValue": "0"
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "+5",
+      "valid": false
+    },
+    {
+      "operation": "PRODUCT",
+      "parties": 3,
+      "value": "11111111111111111111111111111111111111111111111111111111111111",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "parties": 5,
+      "value": "1000000000000000000",
+      "valid": false
+    },
+    {
+      "operation": "SUM",
+      "parties": 5,
+      "value": "999999999999999999",
+      "valid": true,
+      "compareValue": "999999999999999999"
     }
   ],
   "results": [
@@ -688,6 +828,125 @@
       "thresholdValue": "0.4999",
       "compareValue": "4999",
       "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1000000",
+        "2000000",
+        "4000000"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "8000000000000000000",
+      "compareValue": "8000000000000000000",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1000000",
+        "2000000",
+        "4000000"
+      ],
+      "comparator": ">",
+      "thresholdValue": "8000000000000000000",
+      "compareValue": "8000000000000000000",
+      "result": "0"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1099511627775",
+        "1099511627775"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "1208925819612430151450625",
+      "compareValue": "1208925819612430151450625",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1099511627775",
+        "1099511627775"
+      ],
+      "comparator": "<",
+      "thresholdValue": "1208925819612430151450625",
+      "compareValue": "1208925819612430151450625",
+      "result": "0"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "-1099511627775",
+        "1099511627775"
+      ],
+      "comparator": "<=",
+      "thresholdValue": "-1208925819612430151450625",
+      "compareValue": "-1208925819612430151450625",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775"
+      ],
+      "comparator": ">=",
+      "thresholdValue": "1606938044251682767355320870030102015428092420614321787109375",
+      "compareValue": "1606938044251682767355320870030102015428092420614321787109375",
+      "result": "1"
+    },
+    {
+      "operation": "PRODUCT",
+      "outputMode": "THRESHOLD",
+      "values": [
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775",
+        "1099511627775"
+      ],
+      "comparator": ">",
+      "thresholdValue": "1606938044251682767355320870030102015428092420614321787109375",
+      "compareValue": "1606938044251682767355320870030102015428092420614321787109375",
+      "result": "0"
+    }
+  ],
+  "outputs": [
+    {
+      "parties": 1,
+      "outputMode": "VALUE",
+      "allowed": false
+    },
+    {
+      "parties": 1,
+      "outputMode": "THRESHOLD",
+      "allowed": true
+    },
+    {
+      "parties": 2,
+      "outputMode": "VALUE",
+      "allowed": true
+    },
+    {
+      "parties": 2,
+      "outputMode": "THRESHOLD",
+      "allowed": true
+    },
+    {
+      "parties": 3,
+      "outputMode": "VALUE",
+      "allowed": true
     }
   ]
 }

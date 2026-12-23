@@ -41,7 +41,7 @@ public record QueryPlan(String statement, String planHash, String protocol, int 
         if (!p.datasetName().matches(NAME) || !p.targetMetric().matches(NAME)) {
             throw refused("Sorgu planındaki veri seti veya sütun adı geçersiz.");
         }
-        QuerySpec spec = QuerySpec.of(p.operation(), p.denominatorMetric(), p.outputMode(), p.comparator(), p.thresholdValue());
+        QuerySpec spec = QuerySpec.of(p.operation(), p.denominatorMetric(), p.outputMode(), p.comparator(), p.thresholdValue(), parties);
         // QuerySpec boş işlemi SUM sayar ve kullanılmayan alanları atar: plan bunları açıkça ve tam taşımalıdır
         if (!spec.operation().equals(p.operation()) || !spec.output().equals(p.outputMode()) || !spec.denominator().equals(p.denominatorMetric())
                 || !spec.comparator().equals(p.comparator()) || !spec.threshold().equals(p.thresholdValue())) {
