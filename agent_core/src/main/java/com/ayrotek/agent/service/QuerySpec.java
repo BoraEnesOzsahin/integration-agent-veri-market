@@ -3,7 +3,7 @@ package com.ayrotek.agent.service;
 import java.math.BigInteger;
 import java.util.List;
 
-/** İşlem ve çıktı biçimi. Kurum bunu imzalar: koordinatör sorguyu değiştirirse tüketici fark eder. Kurallar QuerySemantics'tedir. */
+/** İşlem ve çıktı biçimi; kurum bunu planla ({@link QueryPlan}) birlikte doğrular ve plan özetini imzalar. Kurallar QuerySemantics'tedir. */
 record QuerySpec(String operation, String denominator, String output, String comparator, String threshold) {
 
     static QuerySpec of(String operation, String denominator, String output, String comparator, String threshold) {
@@ -36,22 +36,6 @@ record QuerySpec(String operation, String denominator, String output, String com
 
     private static org.springframework.web.server.ResponseStatusException badQuery(String message) {
         return new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, message);
-    }
-
-    /**
-     * Plan Query-to-Crypto'dan gelir; kurum onu kendi hesabıyla karşılaştırır. Sorgu anlamı sürümü farklıysa veya plandaki
-     * karşılaştırma değeri kurumun eşikten hesapladığıyla aynı değilse sorgu çalıştırılmaz.
-     */
-    void requirePlan(String planCompareValue, String planSemanticsVersion) {
-        if (!QuerySemantics.VERSION.equals(planSemanticsVersion)) {
-            throw badQuery("Sorgu anlamı sürümü uyuşmuyor: plan " + planSemanticsVersion + ", kurum ajanı " + QuerySemantics.VERSION
-                    + ". Ajan veya Query-to-Crypto güncellenmeli.");
-        }
-        String own = isThreshold() ? compareValue() : "";
-        if (!own.equals(planCompareValue == null ? "" : planCompareValue.trim())) {
-            throw badQuery("Plandaki karşılaştırma değeri (" + planCompareValue + ") kurumun eşikten hesapladığıyla (" + own
-                    + ") uyuşmuyor; sorgu çalıştırılmadı.");
-        }
     }
 
     boolean isRatio() {

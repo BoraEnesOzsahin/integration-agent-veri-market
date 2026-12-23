@@ -2,7 +2,6 @@ package com.ayrotek.agent.service;
 
 import com.ayrotek.agent.controller.IntegrationAgentController.AgentEngineInit;
 import com.ayrotek.agent.controller.IntegrationAgentController.AgentEngineRunRequest;
-import com.ayrotek.agent.controller.IntegrationAgentController.AgentPipelineRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -19,18 +18,16 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Koordinatörden gelen her isteğin yetkisi: sabitlenmiş koordinatör anahtarıyla imza ve imzalı bildirimin istekle uyuşması.
- * Bildirim biçimleri {@link SignedStatements}'tedir; burada imza, süre, istekle eşleşme ve tek kurum bildiriminin bir kez
- * kullanılması denetlenir. Uymayan istek HTTP 403 ile reddedilir.
+ * Bildirim biçimleri {@link SignedStatements}'tedir; burada imza, süre ve istekle eşleşme denetlenir (bir işin ikinci kez
+ * çalıştırılmasını {@link MpcPartySession} reddeder). Uymayan istek HTTP 403 ile reddedilir.
  */
 @Component
 public class CoordinatorManifests {
 
     private final PublicKey coordinatorKey;
-    private final Map<String, Long> usedPipelineJobs = new ConcurrentHashMap<>();
 
     /** coordinatorPublicKeyHex: koordinatörün Ed25519 açık anahtarı (X.509, hex); GET koordinatör/api/v1/vc/platform-public-key */
     public CoordinatorManifests(@Value("${agent.coordinator.public-key:}") String coordinatorPublicKeyHex) {
@@ -68,38 +65,9 @@ public class CoordinatorManifests {
     }
 
     /**
-     * Tek kurum sorgu bildirimi (pipe2): imza, süre, istekle birebir eşleşme ve bir kez kullanım.
-     * Kurumun bu veri setinde yayınladığı taahhüt alanını döner.
-     */
-    public String verifyPipeline(AgentPipelineRequest request, String jobId, String consumerKey, String datasetName, String metric,
-                                 QuerySpec spec) {
-        String manifest = request.requestManifest();
-        verifySignature(manifest, request.requestManifestSignature(), "sorgu bildirimi");
-        long now = Instant.now().getEpochSecond();
-        long expires;
-        String expected;
-        String commitments;
-        try {
-            expires = SignedStatements.pipeDeadline(manifest);
-            commitments = SignedStatements.pipeCommitments(manifest);
-            expected = SignedStatements.pipe(jobId, expires, consumerKey, datasetName, metric, spec.denominator(), spec.operation(),
-                    spec.output(), spec.comparator(), spec.threshold(), commitments);
-        } catch (IllegalArgumentException e) {
-            throw forbidden("Sorgu bildirimi istekle uyuşmuyor veya süresi dolmuş.");
-        }
-        if (expires < now || !expected.equals(manifest)) {
-            throw forbidden("Sorgu bildirimi istekle uyuşmuyor veya süresi dolmuş.");
-        }
-        usedPipelineJobs.values().removeIf(exp -> exp < now);
-        if (usedPipelineJobs.putIfAbsent(jobId, expires) != null) {
-            throw forbidden("Bu sorgu bildirimi daha önce kullanılmış.");
-        }
-        return commitments;
-    }
-
-    /**
-     * İş bildirimi (job1): imza, süre, iş/eşik/n ve taraf adreslerinin istekle eşleşmesi. Taraf adresleri ve taahhütler yalnızca
-     * imzalı bildirimden kabul edilir; bitiş işin süre sınırıdır.
+     * İş bildirimi (job1): imza, süre, iş kimliği ve taraf adreslerinin istekle eşleşmesi. Kurum sayısı, eşik, taraf adresleri ve
+     * taahhütler yalnızca imzalı bildirimden kabul edilir; plan bunlarla {@link MpcPartySession} içinde karşılaştırılır. Bitiş
+     * işin süre sınırıdır.
      */
     public SignedStatements.Job verifyJob(AgentEngineInit init, String jobId) {
         String manifest = init.jobManifest();
@@ -110,8 +78,8 @@ public class CoordinatorManifests {
         } catch (IllegalArgumentException e) {
             throw forbidden("İş bildirimi bozuk: " + e.getMessage());
         }
-        if (!job.jobId().equals(jobId) || job.reconstructionThreshold() != init.threshold() || job.parties() != init.totalParties()) {
-            throw forbidden("İş bildirimi istekle uyuşmuyor (jobId/eşik/n).");
+        if (!job.jobId().equals(jobId)) {
+            throw forbidden("İş bildirimi istekle uyuşmuyor (jobId).");
         }
         if (job.deadline() < Instant.now().getEpochSecond()) {
             throw forbidden("İş bildirimi süresi dolmuş.");

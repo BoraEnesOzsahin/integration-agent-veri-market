@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Map;
 
-/** Kurumun sonuç bildirimini (v4) kendi kalıcı anahtarıyla imzalar; tüketici bu imzayı tarayıcıda doğrular. */
+/** Kurumun sonuç bildirimini (v5) kendi kalıcı anahtarıyla imzalar; tüketici bu imzayı tarayıcıda doğrular. */
 @Component
 public class ResultAttestor {
 
@@ -18,12 +18,13 @@ public class ResultAttestor {
         this.institutionId = institutionId;
     }
 
-    /** masked: MPC'de maskeli sonuç, tek kurumda null. inputCheck: Shamir'de "poseidon:…", diğerlerinde boş. */
-    public AgentAttestation attest(String jobId, int partyId, int parties, int reconstructionThreshold, String protocol, String datasetName,
-                                   String targetMetric, QuerySpec spec, String consumerKey, String encrypted, String masked, String inputCheck) {
-        String payload = SignedStatements.attestation(institutionId, jobId, partyId, parties, reconstructionThreshold, protocol, datasetName,
-                targetMetric, spec.denominator(), spec.operation(), spec.output(), spec.comparator(), spec.threshold(),
-                spec.isThreshold() ? spec.compareValue() : "", QuerySemantics.VERSION, consumerKey, encrypted,
+    /**
+     * plan: kurumun sorgu anlamından doğruladığı plan; sorgunun anlamı onun özetiyle imzalanır.
+     * masked: MPC'de maskeli sonuç, tek kurumda null. inputCheck: Shamir'de "poseidon:…", diğerlerinde boş.
+     */
+    public AgentAttestation attest(String jobId, int partyId, QueryPlan plan, String consumerKey, String encrypted, String masked,
+                                   String inputCheck) {
+        String payload = SignedStatements.attestation(institutionId, jobId, partyId, plan.planHash(), consumerKey, encrypted,
                 masked != null ? masked : "", inputCheck);
         return new AgentAttestation(payload, chamberVcService.signAttestation(payload));
     }

@@ -167,9 +167,9 @@ RING_BITS = 128
 RATIO_RING_BITS = 192
 MASK_LIMB_BITS = 62  # MP-SPDZ metin girdisi işaretli 64 bit; büyük maske parçalar halinde okunur
 MASK_LIMBS = {True: 3, False: 5}  # halka 128 veya 192 bit, alan 255 bit: maske sonucu istatistiksel olarak gizler
-# Sorgu anlamı (qs1): Query-to-Crypto, koordinatör, ajan ve tarayıcıyla aynı kurallar. Hepsi
+# Sorgu anlamı (qs2): Query-to-Crypto, koordinatör, ajan ve tarayıcıyla aynı kurallar. Hepsi
 # ../query-semantics/query-semantics.json vektörlerini birebir üretmelidir (tests/test_semantics.py, tests/test_parties.py).
-QUERY_SEMANTICS_VERSION = "qs1"
+QUERY_SEMANTICS_VERSION = "qs2"
 # Oran eşiği bölünmeden, kesin karşılaştırılır: pay x 10^4 ile karşılaştırma değeri (eşik x 10^4) x payda.
 RATIO_THRESHOLD_SCALE = 10 ** 4
 THRESHOLD_UNDEFINED = 2  # eşik sorgusunda "payda sıfır" cevabı (0 hayır, 1 evet)

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Every signed statement in Veri Marketi: field order and exact canonical string. Fields are joined with '|', so no field may contain '|'. Coordinator-signed statements start with their type and version. Each implementation must produce these strings exactly and reject the 'rejected' ones.",
+  "description": "Every signed statement in Veri Marketi: field order and exact canonical string. Fields are joined with '|', so no field may contain '|'. Coordinator-signed statements and the query plan start with their type and version. Each implementation must produce these strings exactly and reject the 'rejected' ones.",
   "statements": {
     "job": {
       "signer": "coordinator",
@@ -65,6 +65,141 @@
       },
       "canonical": "job1|q-2b|2|2|1781000000|1=http://10.0.0.1:8083,2=http://10.0.0.2:8083|1=1111,2=2221"
     },
+    "jobLocal": {
+      "signer": "coordinator",
+      "readBy": "agent",
+      "note": "1 institution: the same job statement; commitments are carried for freshness, no circuit input check",
+      "example": {
+        "jobId": "q-9",
+        "reconstructionThreshold": 1,
+        "parties": 1,
+        "deadline": 1781000000,
+        "peers": {
+          "1": "http://10.0.0.1:8083"
+        },
+        "commitments": [
+          [
+            "1111",
+            "1112"
+          ]
+        ]
+      },
+      "canonical": "job1|q-9|1|1|1781000000|1=http://10.0.0.1:8083|1=1111/1112"
+    },
+    "plan": {
+      "signer": "query-to-crypto",
+      "readBy": "coordinator, agent, browser",
+      "fields": [
+        "plan1",
+        "semanticsVersion",
+        "protocol",
+        "parties",
+        "reconstructionThreshold",
+        "inputCheck",
+        "datasetName",
+        "targetMetric",
+        "denominatorMetric",
+        "operation",
+        "outputMode",
+        "comparator",
+        "thresholdValue",
+        "compareValue"
+      ],
+      "example": {
+        "semanticsVersion": "qs2",
+        "protocol": "MPC_SHAMIR",
+        "parties": 3,
+        "reconstructionThreshold": 2,
+        "inputCheck": true,
+        "datasetName": "kar_analizi",
+        "targetMetric": "kar",
+        "denominatorMetric": "gelir",
+        "operation": "RATIO",
+        "outputMode": "THRESHOLD",
+        "comparator": ">=",
+        "thresholdValue": "0.1",
+        "compareValue": "1000",
+        "query": "SELECT SUM(kar) / SUM(gelir) FROM kar_analizi HAVING SUM(kar) / SUM(gelir) >= 0.1"
+      },
+      "canonical": "plan1|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+      "planHash": "169c27a97f0580f7f0c4f1270ab22b7ba18249805fd403e821dee30bb0db0d5e"
+    },
+    "planRing": {
+      "signer": "query-to-crypto",
+      "readBy": "coordinator, agent, browser",
+      "fields": [
+        "plan1",
+        "semanticsVersion",
+        "protocol",
+        "parties",
+        "reconstructionThreshold",
+        "inputCheck",
+        "datasetName",
+        "targetMetric",
+        "denominatorMetric",
+        "operation",
+        "outputMode",
+        "comparator",
+        "thresholdValue",
+        "compareValue"
+      ],
+      "example": {
+        "semanticsVersion": "qs2",
+        "protocol": "MPC_SEMI2K",
+        "parties": 2,
+        "reconstructionThreshold": 2,
+        "inputCheck": false,
+        "datasetName": "satis",
+        "targetMetric": "tutar",
+        "denominatorMetric": "",
+        "operation": "SUM",
+        "outputMode": "VALUE",
+        "comparator": "",
+        "thresholdValue": "",
+        "compareValue": "",
+        "query": "SELECT SUM(tutar) FROM satis"
+      },
+      "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar||SUM|VALUE|||",
+      "planHash": "682377129dad8cefd6e715f128da12a1196253db1e32c4dae9c447e14331d615"
+    },
+    "planLocal": {
+      "signer": "query-to-crypto",
+      "readBy": "coordinator, agent, browser",
+      "fields": [
+        "plan1",
+        "semanticsVersion",
+        "protocol",
+        "parties",
+        "reconstructionThreshold",
+        "inputCheck",
+        "datasetName",
+        "targetMetric",
+        "denominatorMetric",
+        "operation",
+        "outputMode",
+        "comparator",
+        "thresholdValue",
+        "compareValue"
+      ],
+      "example": {
+        "semanticsVersion": "qs2",
+        "protocol": "LOCAL_SINGLE_NODE",
+        "parties": 1,
+        "reconstructionThreshold": 1,
+        "inputCheck": false,
+        "datasetName": "kar_analizi",
+        "targetMetric": "kar",
+        "denominatorMetric": "gelir",
+        "operation": "RATIO",
+        "outputMode": "THRESHOLD",
+        "comparator": ">=",
+        "thresholdValue": "0.1",
+        "compareValue": "1000",
+        "query": "SELECT SUM(kar) / SUM(gelir) FROM kar_analizi HAVING SUM(kar) / SUM(gelir) >= 0.1"
+      },
+      "canonical": "plan1|qs2|LOCAL_SINGLE_NODE|1|1|0|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+      "planHash": "31f16fc3efe8dc09d4335dc0ce0483bccda508aee9d6a5000ddcd8fb8ab138dc"
+    },
     "run": {
       "signer": "coordinator",
       "readBy": "agent",
@@ -91,43 +226,6 @@
       },
       "canonical": "run1|q-1f2e|malicious-shamir|2|14040|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|1=2109a45d8cb287a0579ce7de40f91b9b45e90c6cd4e2ff0f9f9094cf6860785c,2=2b5987515f55a2d05b10288d1e53a0c53a97ce4447011d0a9a098153e82077f1,3=59de1a14016a976a890b7261d2f73320785ef793197fa13fd8f6f63be8fdec32"
     },
-    "pipe": {
-      "signer": "coordinator",
-      "readBy": "agent",
-      "fields": [
-        "pipe2",
-        "jobId",
-        "deadline",
-        "sha256(consumerPublicKey)",
-        "datasetName",
-        "targetMetric",
-        "denominatorMetric",
-        "operation",
-        "outputMode",
-        "comparator",
-        "thresholdValue",
-        "commitments"
-      ],
-      "example": {
-        "jobId": "q-9",
-        "deadline": 1781000000,
-        "consumerPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
-        "datasetName": "kar_analizi",
-        "targetMetric": "kar",
-        "denominatorMetric": "gelir",
-        "operation": "RATIO",
-        "outputMode": "THRESHOLD",
-        "comparator": ">=",
-        "thresholdValue": "0.1",
-        "commitments": [
-          [
-            "1111",
-            "1112"
-          ]
-        ]
-      },
-      "canonical": "pipe2|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1=1111/1112"
-    },
     "abort": {
       "signer": "coordinator",
       "readBy": "agent",
@@ -146,22 +244,11 @@
       "signer": "institution",
       "readBy": "browser",
       "fields": [
-        "v4",
+        "v5",
         "institution",
         "jobId",
         "partyId",
-        "parties",
-        "reconstructionThreshold",
-        "protocol",
-        "datasetName",
-        "targetMetric",
-        "denominatorMetric",
-        "operation",
-        "outputMode",
-        "comparator",
-        "thresholdValue",
-        "compareValue",
-        "semanticsVersion",
+        "planHash",
         "sha256(consumerPublicKey)",
         "sha256(encryptedMask)",
         "maskedResult",
@@ -171,24 +258,13 @@
         "institution": "Kurum_A",
         "jobId": "q-1f2e",
         "partyId": 1,
-        "parties": 3,
-        "reconstructionThreshold": 2,
-        "protocol": "malicious-shamir",
-        "datasetName": "kar_analizi",
-        "targetMetric": "kar",
-        "denominatorMetric": "gelir",
-        "operation": "RATIO",
-        "outputMode": "THRESHOLD",
-        "comparator": ">=",
-        "thresholdValue": "0.1",
-        "compareValue": "1000",
-        "semanticsVersion": "qs1",
+        "planHash": "169c27a97f0580f7f0c4f1270ab22b7ba18249805fd403e821dee30bb0db0d5e",
         "consumerPublicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest",
         "encryptedMask": "ZW5jcnlwdGVk",
         "maskedResult": "123456789",
         "inputCheck": "poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
       },
-      "canonical": "v4|Kurum_A|q-1f2e|1|3|2|malicious-shamir|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000|qs1|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|260b36c264af21ae688b487385d7638b18d4f95eaf6abfdd0eb9e8af614d0026|123456789|poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
+      "canonical": "v5|Kurum_A|q-1f2e|1|169c27a97f0580f7f0c4f1270ab22b7ba18249805fd403e821dee30bb0db0d5e|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|260b36c264af21ae688b487385d7638b18d4f95eaf6abfdd0eb9e8af614d0026|123456789|poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a"
     },
     "zkpProof": {
       "signer": "institution",
@@ -302,11 +378,6 @@
       "why": "untagged version"
     },
     {
-      "statement": "pipe",
-      "canonical": "pipe1|q-9|1781000000|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1",
-      "why": "old version without published commitments"
-    },
-    {
       "statement": "abort",
       "canonical": "abort1|q-1f2e",
       "why": "missing field"
@@ -315,6 +386,31 @@
       "statement": "attestation",
       "canonical": "v3|Kurum_A|q-1f2e|1|3|2|malicious-shamir|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881|1|",
       "why": "old attestation version"
+    },
+    {
+      "statement": "attestation",
+      "canonical": "v4|Kurum_A|q-1f2e|1|3|2|malicious-shamir|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000|qs2|56edfe7d84bc61ef0471f8840af5c6d4fa5226e42806339a316c25231baa7c69|260b36c264af21ae688b487385d7638b18d4f95eaf6abfdd0eb9e8af614d0026|123456789|poseidon:9f553423148766552d66a68157738eabbf1260bbdc8aa78fd188025f45e6454a",
+      "why": "old attestation version that signs the query fields one by one"
+    },
+    {
+      "statement": "plan",
+      "canonical": "plan1|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1",
+      "why": "missing field"
+    },
+    {
+      "statement": "plan",
+      "canonical": "plan0|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+      "why": "unknown version"
+    },
+    {
+      "statement": "plan",
+      "canonical": "plan1|qs2|MPC_SHAMIR|three|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+      "why": "non-numeric party count"
+    },
+    {
+      "statement": "plan",
+      "canonical": "plan1|qs2|MPC_SHAMIR|3|2|yes|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+      "why": "input check is not 0 or 1"
     }
   ],
   "unencodable": [
@@ -325,10 +421,88 @@
       "why": "separator inside a field would shift the signed fields"
     },
     {
-      "statement": "pipe",
-      "field": "datasetName",
-      "value": "kar|analizi",
+      "statement": "run",
+      "field": "jobId",
+      "value": "q-1|malicious-shamir",
       "why": "separator inside a field"
     }
-  ]
+  ],
+  "planRefused": {
+    "description": "Plans that parse but that every institution and the consumer's browser must refuse: each re-derives the protocol, reconstruction threshold, input check and compare value from the query semantics for the given number of institutions.",
+    "accepted": [
+      {
+        "parties": 3,
+        "canonical": "plan1|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar||SUM|VALUE|||"
+      },
+      {
+        "parties": 1,
+        "canonical": "plan1|qs2|LOCAL_SINGLE_NODE|1|1|0|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000"
+      },
+      {
+        "parties": 5,
+        "canonical": "plan1|qs2|MPC_SHAMIR|5|3|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000"
+      }
+    ],
+    "refused": [
+      {
+        "parties": 5,
+        "canonical": "plan1|qs2|MPC_SHAMIR|5|1|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "lower reconstruction threshold"
+      },
+      {
+        "parties": 5,
+        "canonical": "plan1|qs2|MPC_SHAMIR|5|5|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "reconstruction threshold not from the query semantics"
+      },
+      {
+        "parties": 3,
+        "canonical": "plan1|qs2|MPC_SEMI2K|3|3|0|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "ring protocol for three institutions"
+      },
+      {
+        "parties": 3,
+        "canonical": "plan1|qs2|MPC_SHAMIR|3|2|0|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "Shamir without the input check"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "plan compiled for another number of institutions"
+      },
+      {
+        "parties": 3,
+        "canonical": "plan1|qs2|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|100",
+        "why": "compare value does not follow from the threshold value"
+      },
+      {
+        "parties": 3,
+        "canonical": "plan1|qs1|MPC_SHAMIR|3|2|1|kar_analizi|kar|gelir|RATIO|THRESHOLD|>=|0.1|1000",
+        "why": "the previous query semantics version"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar||SUM|VALUE|>|5|5",
+        "why": "comparator and threshold value on a VALUE query"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar|gelir|SUM|VALUE|||",
+        "why": "denominator on a SUM query"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar||AVG|VALUE|||",
+        "why": "unsupported operation"
+      },
+      {
+        "parties": 2,
+        "canonical": "plan1|qs2|MPC_SEMI2K|2|2|0|satis|tutar;drop||SUM|VALUE|||",
+        "why": "column name is not a plain identifier"
+      }
+    ]
+  }
 }

@@ -10,7 +10,7 @@ query shape. Five implementations apply these rules separately, and each must re
 | Coordinator (`ExecutionPlan`) | `mpc_coordinator_service/src/test/java/com/ayrotek/coordinator/service/ExecutionPlanTest.java` |
 | Agent (`QuerySemantics`) | `integration_agent_node/agent_core/src/test/java/com/ayrotek/agent/service/QuerySemanticsVectorsTest.java` |
 | MP-SPDZ engine | `integration_agent_node/mpc_engine/tests/test_semantics.py`; real MPC jobs: `tests/test_parties.py` (engine image) |
-| Consumer's browser (`consumer-crypto.js`) | `platform_service/src/test/js/consumer-crypto.test.mjs` (`node --test`) |
+| Consumer's independent verifier (`consumer_verifier/src/consumer-crypto.js`) | `consumer_verifier/test/consumer-crypto.test.mjs` (`node --test`) |
 
 The file lives in the agent folder so that the agent repository carries it; the other services' tests read it from
 here. Institutions sign the `version` in every result attestation, and the browser rejects any other version. Any rule

@@ -35,6 +35,32 @@ class QuerySemanticsVectorsTest {
         assertEquals(BigInteger.valueOf(c.path("ratioThresholdScale").asLong()), BigInteger.TEN.pow(QuerySemantics.RATIO_THRESHOLD_DECIMALS));
     }
 
+    /** Kurum, planın protokolünü, eşiğini ve girdi kontrolünü kurum sayısından kendisi türetir. */
+    @Test
+    void protocolAndThresholdFollowPartyCount() {
+        for (JsonNode p : V.path("parties")) {
+            int n = p.path("parties").asInt();
+            String protocol = QuerySemantics.protocol(n);
+            assertEquals(p.path("protocol").asText(), protocol, p.toString());
+            assertEquals(p.path("engineProtocol").asText(), QuerySemantics.engineProtocol(protocol), p.toString());
+            assertEquals(p.path("reconstructionThreshold").asInt(), QuerySemantics.reconstructionThreshold(n), p.toString());
+            assertEquals(p.path("inputCheck").asBoolean(), QuerySemantics.inputCheck(protocol), p.toString());
+        }
+        assertThrows(IllegalArgumentException.class, () -> QuerySemantics.protocol(0));
+    }
+
+    /** Açılan değerin modülü protokole göre: tek kurum ve halka 2^128, Shamir BN254. */
+    @Test
+    void outputModulusFollowsProtocol() {
+        JsonNode m = V.path("constants").path("outputModulus");
+        assertEquals(new BigInteger(m.path("local").asText()), QuerySemantics.outputModulus("LOCAL_SINGLE_NODE"));
+        assertEquals(new BigInteger(m.path("semi2k").asText()), QuerySemantics.outputModulus("MPC_SEMI2K"));
+        assertEquals(new BigInteger(m.path("malicious-shamir").asText()), QuerySemantics.outputModulus("MPC_SHAMIR"));
+        for (JsonNode p : V.path("parties")) {
+            assertEquals(new BigInteger(p.path("outputModulus").asText()), QuerySemantics.outputModulus(p.path("protocol").asText()), p.toString());
+        }
+    }
+
     @Test
     void thresholdValuesAndCompareValues() {
         for (JsonNode t : V.path("thresholdValues")) {

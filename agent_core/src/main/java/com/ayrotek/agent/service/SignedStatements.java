@@ -12,19 +12,37 @@ import java.util.TreeMap;
 
 /**
  * Ajanın okuduğu (koordinatörün imzaladığı) ve imzaladığı bildirimlerin tek sahibi. Alanlar '|' ile birleşir; hiçbir alan
- * '|' içeremez. Koordinatörün bildirimleri türü ve sürümüyle başlar (job1, run1, pipe1, abort1): bir türün imzası başka bir
- * tür olarak kabul edilmez. Biçimler ../signed-statements/signed-statements.json ortak vektörleriyle sınanır; koordinatör,
+ * '|' içeremez. Koordinatörün bildirimleri ve Query-to-Crypto'nun planı türü ve sürümüyle başlar (job1, run1, abort1,
+ * plan1): bir türün imzası başka bir tür olarak kabul edilmez. Biçimler ../signed-statements/signed-statements.json ortak vektörleriyle sınanır; koordinatör,
  * yönetici ve tarayıcı aynı dizgeleri üretir. Okuma hataları IllegalArgumentException verir.
  */
 public final class SignedStatements {
 
     public static final String JOB = "job1";
     public static final String RUN = "run1";
-    public static final String PIPE = "pipe2";
     public static final String ABORT = "abort1";
-    public static final String ATTESTATION = "v4";
+    public static final String ATTESTATION = "v5";
+    public static final String PLAN = "plan1";
 
     private SignedStatements() {}
+
+    /** Query-to-Crypto planının anlam alanları; doğrulaması {@link QueryPlan}'dadır. */
+    public record Plan(String semanticsVersion, String protocol, int parties, int reconstructionThreshold, boolean inputCheck,
+                       String datasetName, String targetMetric, String denominatorMetric, String operation, String outputMode,
+                       String comparator, String thresholdValue, String compareValue) {}
+
+    /** plan1|sürüm|protokol|n|t|girdi kontrolü (1/0)|veri seti|sütun|payda|işlem|çıktı|karşılaştırma|eşik değeri|karşılaştırma değeri */
+    public static Plan parsePlan(String statement) {
+        String[] f = split(statement, 14, PLAN);
+        if (!f[3].matches("\\d{1,3}") || !f[4].matches("\\d{1,3}")) {
+            throw new IllegalArgumentException("Plan bildiriminde geçersiz taraf sayısı veya eşik.");
+        }
+        if (!f[5].equals("0") && !f[5].equals("1")) {
+            throw new IllegalArgumentException("Plan bildirimindeki girdi kontrolü alanı bozuk.");
+        }
+        return new Plan(f[1], f[2], Integer.parseInt(f[3]), Integer.parseInt(f[4]), f[5].equals("1"), f[6], f[7], f[8], f[9], f[10],
+                f[11], f[12], f[13]);
+    }
 
     /** İş bildiriminin içeriği. commitments boşsa girdi kontrolü yoktur. */
     public record Job(String jobId, int reconstructionThreshold, int parties, long deadline, Map<Integer, String> peers,
@@ -85,27 +103,6 @@ public final class SignedStatements {
                 sha256Hex(consumerPublicKey), certField.toString());
     }
 
-    /**
-     * Tek kurum sorgu bildirimi: pipe2|iş|bitiş|sha256(tüketiciAnahtarı)|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik|taahhütler.
-     * Taahhütler, kurumun bu veri setinde yayınladığıdır (1=C[/C], sütun sırasıyla): ajan güncelliği bunlarla denetler.
-     */
-    public static String pipe(String jobId, long deadline, String consumerPublicKey, String datasetName, String targetMetric,
-                              String denominatorMetric, String operation, String outputMode, String comparator, String thresholdValue,
-                              String commitments) {
-        return join(PIPE, jobId, String.valueOf(deadline), sha256Hex(consumerPublicKey), datasetName, targetMetric, denominatorMetric,
-                operation, outputMode, comparator, thresholdValue, commitments);
-    }
-
-    /** Tek kurum bildiriminin bitişi (epoch sn). */
-    public static long pipeDeadline(String manifest) {
-        return Long.parseLong(split(manifest, 12, PIPE)[2]);
-    }
-
-    /** Tek kurum bildirimindeki yayınlanmış taahhüt alanı. */
-    public static String pipeCommitments(String manifest) {
-        return split(manifest, 12, PIPE)[11];
-    }
-
     /** abort1|iş|geçerlilik → geçerlilik (epoch sn); başka bir işin iptali reddedilir. */
     public static long parseAbort(String manifest, String jobId) {
         String[] f = split(manifest, 3, ABORT);
@@ -116,18 +113,13 @@ public final class SignedStatements {
     }
 
     /**
-     * Sonuç bildirimi: v4|kurum|iş|taraf|n|eşik|protokol|tablo|sütun|payda|işlem|çıktı|karşılaştırma|eşik değeri|
-     * karşılaştırma değeri|sorgu anlamı sürümü|sha256(tüketiciAnahtarı)|sha256(şifreliMaske)|maskeli sonuç|girdi kontrolü.
+     * Sonuç bildirimi: v5|kurum|iş|taraf|planHash|sha256(tüketiciAnahtarı)|sha256(şifreliMaske)|maskeli sonuç|girdi kontrolü.
+     * Sorgunun anlamı (n, t, protokol, sorgu, karşılaştırma değeri, sorgu anlamı sürümü) kurumun doğruladığı planın özetiyle imzalanır.
      */
-    public static String attestation(String institution, String jobId, int partyId, int parties, int reconstructionThreshold,
-                                     String protocol, String datasetName, String targetMetric, String denominatorMetric,
-                                     String operation, String outputMode, String comparator, String thresholdValue,
-                                     String compareValue, String semanticsVersion, String consumerPublicKey, String encryptedMask,
-                                     String maskedResult, String inputCheck) {
-        return join(ATTESTATION, institution, jobId, String.valueOf(partyId), String.valueOf(parties),
-                String.valueOf(reconstructionThreshold), protocol, datasetName, targetMetric, denominatorMetric, operation, outputMode,
-                comparator, thresholdValue, compareValue, semanticsVersion, sha256Hex(consumerPublicKey), sha256Hex(encryptedMask),
-                maskedResult, inputCheck);
+    public static String attestation(String institution, String jobId, int partyId, String planHash, String consumerPublicKey,
+                                     String encryptedMask, String maskedResult, String inputCheck) {
+        return join(ATTESTATION, institution, jobId, String.valueOf(partyId), planHash, sha256Hex(consumerPublicKey),
+                sha256Hex(encryptedMask), maskedResult, inputCheck);
     }
 
     /** Koşul kanıtı paketinin imzası: zkpproof|v1|kurum|iş|sha256(paket). */

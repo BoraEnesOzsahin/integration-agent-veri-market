@@ -2,6 +2,7 @@ package com.ayrotek.agent.controller;
 
 import com.ayrotek.agent.service.AgentActivityLog;
 import com.ayrotek.agent.service.IntegrationAgentService;
+import com.ayrotek.agent.service.SignedStatements;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -52,13 +53,22 @@ public class IntegrationAgentController {
     @PostMapping("/mpc/engine/prepare")
     public ResponseEntity<AgentEnginePrepareResponse> enginePrepare(@RequestBody AgentEnginePrepareRequest request) {
         AgentEngineInit init = request == null ? null : request.init();
-        return ResponseEntity.ok(logged("MPC", init == null ? null : init.jobId(), init == null ? null : init.datasetName(),
-                init == null ? null : init.targetMetric(), init == null ? null : operationLabel(init.operation(), init.outputMode()),
-                () -> agentService.enginePrepare(request)));
+        SignedStatements.Plan plan = readable(init == null ? null : init.plan());
+        return ResponseEntity.ok(logged("MPC", init == null ? null : init.jobId(), plan == null ? null : plan.datasetName(),
+                plan == null ? null : plan.targetMetric(), plan == null ? null : operationLabel(plan), () -> agentService.enginePrepare(request)));
     }
 
-    private static String operationLabel(String operation, String outputMode) {
-        return (operation == null || operation.isBlank() ? "SUM" : operation) + ("THRESHOLD".equalsIgnoreCase(outputMode) ? " / eşik" : "");
+    /** Etkinlik kaydı için planın okunur alanları; plan bozuksa kayıt boş kalır, reddi QueryPlan verir. */
+    private static SignedStatements.Plan readable(String statement) {
+        try {
+            return statement == null ? null : SignedStatements.parsePlan(statement);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String operationLabel(SignedStatements.Plan plan) {
+        return plan.operation() + ("THRESHOLD".equals(plan.outputMode()) ? " / eşik" : "");
     }
 
     /** Round 2: imzalı bildirimi doğrular, MP-SPDZ tarafını çalıştırır ve maskeyi tüketici anahtarıyla şifreler. */
@@ -77,13 +87,6 @@ public class IntegrationAgentController {
     @GetMapping("/mpc/attestation-key")
     public ResponseEntity<Map<String, String>> attestationKey() {
         return ResponseEntity.ok(agentService.getAttestationKey());
-    }
-
-    /** Tek kurumlu sorgu: koordinatör imzası zorunludur. */
-    @PostMapping("/pipeline/process-request")
-    public ResponseEntity<AgentPipelineResponse> processRequest(@RequestBody AgentPipelineRequest request) {
-        return ResponseEntity.ok(logged("SORGU", request.jobId(), request.datasetName(), request.targetMetric(),
-                operationLabel(request.operation(), request.outputMode()), () -> agentService.executePipeline(request)));
     }
 
     /** Veri seti belgesi: değerler yalnızca Pedersen taahhüdü olarak çıkar. */
@@ -165,55 +168,15 @@ public class IntegrationAgentController {
             String algorithm
     ) {}
 
-    public record AgentPipelineRequest(
-            String jobId,
-            String consumerPublicKey,
-            String nonce,
-            List<PredicateRequirement> requestedPredicates,
-            String targetMetric,
-            String schemaName,
-            String datasetName,
-            String operation,
-            String denominatorMetric,
-            String outputMode,
-            String comparator,
-            String thresholdValue,
-            /** Koordinatörün imzaladığı tek kurum sorgu bildirimi. */
-            String requestManifest,
-            String requestManifestSignature,
-            /** Tüketicinin tarayıcısında üretilen nonce: koşul kanıtı buna bağlanır, koordinatör değiştirirse tüketici fark eder. */
-            String proofNonce,
-            /** Bu veri setinde yayınlanmış taahhüt. Yalnızca eskimiş yayını erken bildirmek içindir; doğrulama tarayıcıdadır. */
-            String publishedCommitment,
-            /** Query-to-Crypto planındaki karşılaştırma değeri ve sorgu anlamı sürümü: kurum kendi hesabıyla karşılaştırır. */
-            String compareValue,
-            String semanticsVersion
-    ) {}
-
     /** Koşul kanıtı tüketici anahtarına şifrelidir: kanıtlanan koşul cevabı ele verdiği için koordinatör okuyamaz. */
     public record AgentPredicateProof(String wrappedKey, String iv, String ciphertext, String signature) {}
 
     /** Kurumun imzaladığı sonuç bildirimi: koordinatör içeriği değiştirirse tüketici fark eder. */
     public record AgentAttestation(String payload, String signature) {}
 
-    public record AgentPipelineResponse(
-            String institutionId,
-            String jobId,
-            AgentZkpProofResponse zkpProof,
-            EncryptedConsumerValue consumerEncryptedShare,
-            String status,
-            String timestamp,
-            AgentAttestation attestation,
-            AgentPredicateProof predicateProof
-    ) {}
-
     public record AgentEngineInit(
             @JsonProperty("jobId") String jobId,
             @JsonProperty("partyId") int partyId,
-            @JsonProperty("threshold") int threshold,
-            @JsonProperty("totalParties") int totalParties,
-            @JsonProperty("targetMetric") String targetMetric,
-            @JsonProperty("datasetName") String datasetName,
             @JsonProperty("requestedPredicates") List<PredicateRequirement> requestedPredicates,
             @JsonProperty("nonce") String nonce,
             @JsonProperty("schemaName") String schemaName,
@@ -222,23 +185,15 @@ public class IntegrationAgentController {
             /** Koordinatörün imzaladığı kanonik iş bildirimi ve Ed25519 imzası (hex). */
             @JsonProperty("jobManifest") String jobManifest,
             @JsonProperty("jobManifestSignature") String jobManifestSignature,
-            /** SUM, PRODUCT veya RATIO. */
-            @JsonProperty("operation") String operation,
-            /** RATIO için payda sütunu. */
-            @JsonProperty("denominatorMetric") String denominatorMetric,
-            /** VALUE: sonuç açılır. THRESHOLD: yalnızca evet/hayır açılır. */
-            @JsonProperty("outputMode") String outputMode,
-            @JsonProperty("comparator") String comparator,
-            @JsonProperty("thresholdValue") String thresholdValue,
-            /** Query-to-Crypto planındaki karşılaştırma değeri ve sorgu anlamı sürümü: kurum kendi hesabıyla karşılaştırır. */
-            @JsonProperty("compareValue") String compareValue,
-            @JsonProperty("semanticsVersion") String semanticsVersion
+            /**
+             * Query-to-Crypto'nun plan1 bildirimi: sorgunun anlamı (veri seti, sütun, işlem, eşik, protokol, yeniden yapılandırma
+             * eşiği) yalnızca buradadır. Kurum alanları iş bildirimindeki kurum sayısı ve sorgu anlamından yeniden türetir.
+             */
+            @JsonProperty("plan") String plan
     ) {}
 
     public record AgentEnginePrepareRequest(
-            @JsonProperty("init") AgentEngineInit init,
-            /** malicious-shamir (n >= 3) veya semi2k (n = 2). */
-            @JsonProperty("protocol") String protocol
+            @JsonProperty("init") AgentEngineInit init
     ) {}
 
     public record AgentEnginePrepareResponse(
@@ -257,7 +212,9 @@ public class IntegrationAgentController {
             @JsonProperty("consumerPublicKey") String consumerPublicKey,
             /** Kanonik: jobId|protokol|eşik|basePort|tüketiciAnahtarSHA256|1=sertSHA256,2=sertSHA256 */
             @JsonProperty("runManifest") String runManifest,
-            @JsonProperty("runManifestSignature") String runManifestSignature
+            @JsonProperty("runManifestSignature") String runManifestSignature,
+            /** Tek kurumlu eşik sorgusunda tüketicinin nonce'u: koşul kanıtı buna bağlanır, koordinatör değiştirirse tüketici fark eder. */
+            @JsonProperty("proofNonce") String proofNonce
     ) {}
 
     /** Koordinatörün imzalı iptali: abort|iş|geçerlilikEpochSn. */
@@ -274,6 +231,8 @@ public class IntegrationAgentController {
             String maskedResult,
             EncryptedConsumerValue consumerEncryptedMask,
             String status,
-            AgentAttestation attestation
+            AgentAttestation attestation,
+            /** Tek kurumlu eşik sorgusunun koşul kanıtı (tüketici anahtarına mühürlü); diğer sorgularda null. */
+            AgentPredicateProof predicateProof
     ) {}
 }

@@ -1,5 +1,5 @@
 {
-  "version": "qs1",
+  "version": "qs2",
   "description": "Query semantics shared by Query-to-Crypto, the coordinator, the agent, the MP-SPDZ engine and the consumer's browser. Every implementation keeps its own code and must reproduce these vectors exactly. Change the version whenever a rule changes; institutions sign it.",
   "constants": {
     "fixedScaleBits": 24,
@@ -14,6 +14,7 @@
     "maxProductParties": 5,
     "commitmentOffset": "9223372036854775808",
     "outputModulus": {
+      "local": "340282366920938463463374607431768211456",
       "semi2k": "340282366920938463463374607431768211456",
       "malicious-shamir": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
@@ -23,7 +24,8 @@
     "compareValue": "RATIO: threshold value x 10^4, exact (at most 4 decimals). SUM and PRODUCT: the threshold value itself.",
     "ratioThreshold": "Exact: SUM(a)/SUM(b) compared with the threshold as rationals, i.e. (SUM(a) x 10^4 - compareValue x SUM(b)) x sign(SUM(b)) against 0. SUM(b) = 0 gives thresholdUndefinedResult.",
     "ratioValue": "SUM(a) x 2^24 / SUM(b) truncated toward zero; MPC may differ by ratioValueTolerance. SUM(b) = 0 gives ratioUndefinedValue. Shown rounded to 4 decimals.",
-    "protocol": "1 institution: LOCAL_SINGLE_NODE. 2: MPC_SEMI2K (reconstruction threshold 2, no input check). 3 or more: MPC_SHAMIR (reconstruction threshold floor((n-1)/2)+1, input check against published commitments)."
+    "protocol": "1 institution: LOCAL_SINGLE_NODE (reconstruction threshold 1, no input check; computed by the institution itself, no MPC engine). 2: MPC_SEMI2K (reconstruction threshold 2, no input check). 3 or more: MPC_SHAMIR (reconstruction threshold floor((n-1)/2)+1, input check against published commitments).",
+    "outputEncoding": "Every protocol opens the result + the sum of every institution's mask, modulo outputModulus (local and semi2k 2^128, malicious-shamir BN254); each institution encrypts its own mask to the consumer, who subtracts them and reads values above modulus/2 as negative."
   },
   "parties": [
     {
@@ -31,49 +33,56 @@
       "protocol": "LOCAL_SINGLE_NODE",
       "engineProtocol": "",
       "reconstructionThreshold": 1,
-      "inputCheck": false
+      "inputCheck": false,
+      "outputModulus": "340282366920938463463374607431768211456"
     },
     {
       "parties": 2,
       "protocol": "MPC_SEMI2K",
       "engineProtocol": "semi2k",
       "reconstructionThreshold": 2,
-      "inputCheck": false
+      "inputCheck": false,
+      "outputModulus": "340282366920938463463374607431768211456"
     },
     {
       "parties": 3,
       "protocol": "MPC_SHAMIR",
       "engineProtocol": "malicious-shamir",
       "reconstructionThreshold": 2,
-      "inputCheck": true
+      "inputCheck": true,
+      "outputModulus": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
     {
       "parties": 4,
       "protocol": "MPC_SHAMIR",
       "engineProtocol": "malicious-shamir",
       "reconstructionThreshold": 2,
-      "inputCheck": true
+      "inputCheck": true,
+      "outputModulus": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
     {
       "parties": 5,
       "protocol": "MPC_SHAMIR",
       "engineProtocol": "malicious-shamir",
       "reconstructionThreshold": 3,
-      "inputCheck": true
+      "inputCheck": true,
+      "outputModulus": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
     {
       "parties": 6,
       "protocol": "MPC_SHAMIR",
       "engineProtocol": "malicious-shamir",
       "reconstructionThreshold": 3,
-      "inputCheck": true
+      "inputCheck": true,
+      "outputModulus": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     },
     {
       "parties": 7,
       "protocol": "MPC_SHAMIR",
       "engineProtocol": "malicious-shamir",
       "reconstructionThreshold": 4,
-      "inputCheck": true
+      "inputCheck": true,
+      "outputModulus": "21888242871839275222246405745257275088548364400416034343698204186575808495617"
     }
   ],
   "columns": [

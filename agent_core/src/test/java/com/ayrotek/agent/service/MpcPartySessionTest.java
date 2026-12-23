@@ -24,7 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Kurumun MPC tarafı, motor olmadan: hazırlık ve çalıştırmada motora giden girdi, tuz ve taahhütler; motordan önce reddedilen
- * eski veri; değiştirilmiş sertifika veya çalışma bildirimi; hazırlık sırasında ve sonrasında gelen iptal.
+ * eski veri ve sorgu anlamıyla uyuşmayan plan; değiştirilmiş sertifika veya çalışma bildirimi; imzalanan plan özeti; hazırlık
+ * sırasında ve sonrasında gelen iptal.
  */
 class MpcPartySessionTest {
 
@@ -98,6 +99,10 @@ class MpcPartySessionTest {
     private DecimalStore store;
     private MpcPartySession session;
     private String commitment;
+    private final List<String> attested = new ArrayList<>();
+    /** Tüketici anahtarına şifrelenen düz metinler ("taraf:maske") ve koşul kanıtı çağrıları. */
+    private final List<String> sealedForConsumer = new ArrayList<>();
+    private final List<String> proofRequests = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -114,19 +119,39 @@ class MpcPartySessionTest {
             public AgentZkpProofResponse generateZkpProof(AgentZkpProofRequest request, String institutionId) {
                 return null;
             }
+
+            @Override
+            public Map<String, Object> provePredicate(String institutionId, String tableName, String metric, String commitment,
+                                                      String comparator, BigInteger limit, String nonce) {
+                proofRequests.add(String.join("|", tableName, metric, commitment, comparator, limit.toString(), nonce));
+                return Map.of("proof", "plonk");
+            }
         };
         AgentCryptoService crypto = new AgentCryptoService() {
             @Override
             public String encryptWithRsaOaep(String publicKeyStr, String plaintext) {
+                sealedForConsumer.add(plaintext);
                 return "encrypted-mask";
+            }
+
+            @Override
+            public ConsumerSealed sealForConsumer(String publicKeyStr, String plaintext) {
+                return new ConsumerSealed("wrapped", "iv", plaintext);
             }
         };
         ResultAttestor attestor = new ResultAttestor(null, INSTITUTION) {
             @Override
-            public AgentAttestation attest(String jobId, int partyId, int parties, int reconstructionThreshold, String protocol,
-                                           String datasetName, String targetMetric, QuerySpec spec, String consumerKey, String encrypted,
-                                           String masked, String inputCheck) {
-                return new AgentAttestation("payload", "signature");
+            public AgentAttestation attest(String jobId, int partyId, QueryPlan plan, String consumerKey, String encrypted, String masked,
+                                           String inputCheck) {
+                String payload = SignedStatements.attestation(INSTITUTION, jobId, partyId, plan.planHash(), consumerKey, encrypted,
+                        masked, inputCheck);
+                attested.add(payload);
+                return new AgentAttestation(payload, "signature");
+            }
+
+            @Override
+            public String signProofPackage(String jobId, String proofPackage) {
+                return "proof-signature";
             }
         };
 
@@ -150,8 +175,22 @@ class MpcPartySessionTest {
         return peers;
     }
 
-    /** Bu kurum 1. taraftır; diğer tarafların taahhütleri yer tutucudur. */
-    private AgentEnginePrepareRequest prepareRequest(String jobId, int n, int t, String protocol) throws Exception {
+    /** Query-to-Crypto'nun n kurum için derleyeceği SUM planı. */
+    private static String plan(int n) {
+        return plan(QuerySemantics.protocol(n), n, QuerySemantics.reconstructionThreshold(n), n >= 3);
+    }
+
+    private static String plan(String protocol, int n, int t, boolean inputCheck) {
+        return String.join("|", "plan1", QuerySemantics.VERSION, protocol, String.valueOf(n), String.valueOf(t), inputCheck ? "1" : "0",
+                TABLE, METRIC, "", "SUM", "VALUE", "", "", "");
+    }
+
+    private AgentEnginePrepareRequest prepareRequest(String jobId, int n, int t) throws Exception {
+        return prepareRequest(jobId, n, t, plan(n));
+    }
+
+    /** Bu kurum 1. taraftır; diğer tarafların taahhütleri yer tutucudur. t: koordinatörün iş bildirimine yazdığı eşik. */
+    private AgentEnginePrepareRequest prepareRequest(String jobId, int n, int t, String plan) throws Exception {
         long deadline = Instant.now().getEpochSecond() + 120;
         StringBuilder peerField = new StringBuilder();
         StringBuilder commitmentField = new StringBuilder();
@@ -161,15 +200,25 @@ class MpcPartySessionTest {
             commitmentField.append(sep).append(x).append("=").append(x == 1 ? commitment : "900" + x);
         }
         String manifest = "job1|" + jobId + "|" + t + "|" + n + "|" + deadline + "|" + peerField + "|" + commitmentField;
-        AgentEngineInit init = new AgentEngineInit(jobId, 1, t, n, METRIC, TABLE, List.of(), "nonce", "schema", peers(n),
-                manifest, sign(manifest), "SUM", null, "VALUE", null, null, "", QuerySemantics.VERSION);
-        return new AgentEnginePrepareRequest(init, protocol);
+        AgentEngineInit init = new AgentEngineInit(jobId, 1, List.of(), "nonce", "schema", peers(n), manifest, sign(manifest), plan);
+        return new AgentEnginePrepareRequest(init);
     }
 
     private AgentEngineRunRequest runRequest(String jobId, String protocol, int t, Map<Integer, String> certs, int signedPort)
             throws Exception {
+        return runRequest(jobId, protocol, t, certs, signedPort, 14000, null);
+    }
+
+    private AgentEngineRunRequest runRequest(String jobId, String protocol, int t, Map<Integer, String> certs, int signedPort, int port,
+                                             String proofNonce) throws Exception {
         String manifest = SignedStatements.run(jobId, protocol, t, signedPort, CONSUMER_KEY, certs);
-        return new AgentEngineRunRequest(jobId, 14000, certs, CONSUMER_KEY, manifest, sign(manifest));
+        return new AgentEngineRunRequest(jobId, port, certs, CONSUMER_KEY, manifest, sign(manifest), proofNonce);
+    }
+
+    /** Tüketicinin yaptığı: (açılan − maske) mod 2^128. */
+    private BigInteger openLocal(AgentEngineRunResponse result) {
+        BigInteger mask = new BigInteger(sealedForConsumer.get(sealedForConsumer.size() - 1).split(":")[1]);
+        return new BigInteger(result.maskedResult()).subtract(mask).mod(BigInteger.ONE.shiftLeft(128));
     }
 
     private static Map<Integer, String> certs(int n) {
@@ -186,7 +235,7 @@ class MpcPartySessionTest {
 
     @Test
     void shamirPreparesAndRunsWithThePublishedInputSaltAndCommitments() throws Exception {
-        AgentEnginePrepareResponse prepared = session.prepare(prepareRequest("q-1", 3, 2, "malicious-shamir"));
+        AgentEnginePrepareResponse prepared = session.prepare(prepareRequest("q-1", 3, 2));
         assertEquals("CERT-1", prepared.certPem());
         MpcEngine.Prepare p = engine.prepares.get(0);
         assertEquals(1, p.partyId());
@@ -203,14 +252,52 @@ class MpcPartySessionTest {
         assertEquals(14000, r.basePort());
         assertTrue(r.inputCheck());
 
+        // Kurum, kendi doğruladığı planın özetini imzalar
+        assertEquals(List.of(SignedStatements.attestation(INSTITUTION, "q-1", 1, SignedStatements.sha256Hex(plan(3)), CONSUMER_KEY,
+                "encrypted-mask", "masked-result", SignedStatements.inputCheck("1=" + commitment + ",2=9002,3=9003"))), attested);
+
         // Oturum bir kez çalıştırılır
         assertThrows(IllegalStateException.class, () -> session.run(runRequest("q-1", "malicious-shamir", 2, certs(3), 14000)));
         assertEquals(1, engine.runs.size());
     }
 
+    /** Tek kurum aynı akıştan geçer: aynı bildirimler, aynı plan denetimi, MP-SPDZ yerine yerel motor; sonuç maskeli açılır. */
+    @Test
+    void oneInstitutionRunsThroughTheSameFlowWithTheLocalEngine() throws Exception {
+        AgentEnginePrepareResponse prepared = session.prepare(prepareRequest("q-20", 1, 1));
+        assertEquals("", prepared.certPem());
+        AgentEngineRunResponse result = session.run(runRequest("q-20", "", 1, Map.of(1, ""), 0, 0, null));
+        assertTrue(engine.prepares.isEmpty() && engine.runs.isEmpty(), "tek kurumda MP-SPDZ motoru çağrılmaz");
+        assertEquals(BigInteger.valueOf(100), openLocal(result));
+        assertNull(result.predicateProof(), "değer sorgusunda koşul kanıtı yok");
+        assertEquals(List.of(SignedStatements.attestation(INSTITUTION, "q-20", 1, SignedStatements.sha256Hex(plan(1)), CONSUMER_KEY,
+                "encrypted-mask", result.maskedResult(), "")), attested);
+        // Aynı imzalı iş ikinci kez hazırlanıp çalıştırılamaz
+        assertEquals(403, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-20", 1, 1)))));
+    }
+
+    /** Tek kurumlu eşik sorgusu: cevap maskeli açılır, koşul kanıtı yayınlanmış taahhüde ve tüketicinin nonce'una bağlanır. */
+    @Test
+    void oneInstitutionThresholdQueryCarriesThePredicateProof() throws Exception {
+        String threshold = String.join("|", "plan1", QuerySemantics.VERSION, "LOCAL_SINGLE_NODE", "1", "1", "0", TABLE, METRIC, "", "SUM",
+                "THRESHOLD", ">", "150", "150");
+        session.prepare(prepareRequest("q-21", 1, 1, threshold));
+        AgentEngineRunResponse result = session.run(runRequest("q-21", "", 1, Map.of(1, ""), 0, 0, "123456"));
+        assertEquals(BigInteger.ZERO, openLocal(result), "100 > 150 değil");
+        assertNotNull(result.predicateProof());
+        assertEquals("proof-signature", result.predicateProof().signature());
+        // Cevap hayır: kanıtlanan koşul tersidir (<=)
+        assertEquals(List.of(String.join("|", TABLE, METRIC, commitment, "<=", "150", "123456")), proofRequests);
+        assertTrue(result.predicateProof().ciphertext().contains("\"status\":\"PROVEN\""));
+
+        // Nonce yoksa kanıt üretilmez
+        session.prepare(prepareRequest("q-22", 1, 1, threshold));
+        assertNull(session.run(runRequest("q-22", "", 1, Map.of(1, ""), 0, 0, null)).predicateProof());
+    }
+
     @Test
     void semi2kRunsWithoutInputCheck() throws Exception {
-        session.prepare(prepareRequest("q-2", 2, 2, "semi2k"));
+        session.prepare(prepareRequest("q-2", 2, 2));
         assertFalse(engine.prepares.get(0).inputCheck());
         session.run(runRequest("q-2", "semi2k", 2, certs(2), 14000));
         MpcEngine.Run r = engine.runs.get(0);
@@ -220,24 +307,43 @@ class MpcPartySessionTest {
         assertEquals(BigInteger.valueOf(100), r.input());
     }
 
+    /** Koordinatör daha düşük bir eşik ya da başka bir protokol seçemez: kurum planı sorgu anlamından yeniden türetir. */
+    @Test
+    void planThatDoesNotFollowTheQuerySemanticsIsRefusedBeforeTheEngineIsCalled() throws Exception {
+        // 5 kurumda sorgu anlamı t=3 der; eşik 1'e indirilmiş plan
+        assertEquals(400, status(assertThrows(ResponseStatusException.class,
+                () -> session.prepare(prepareRequest("q-10", 5, 1, plan("MPC_SHAMIR", 5, 1, true))))));
+        // 3 kurum için halka protokolü
+        assertEquals(400, status(assertThrows(ResponseStatusException.class,
+                () -> session.prepare(prepareRequest("q-11", 3, 3, plan("MPC_SEMI2K", 3, 3, false))))));
+        // Girdi kontrolü kapatılmış Shamir planı
+        assertEquals(400, status(assertThrows(ResponseStatusException.class,
+                () -> session.prepare(prepareRequest("q-12", 3, 2, plan("MPC_SHAMIR", 3, 2, false))))));
+        // Başka sayıda kurum için derlenmiş plan
+        assertEquals(400, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-13", 3, 2, plan(4))))));
+        // Plan doğru, ama koordinatör iş bildirimine başka bir eşik yazmış
+        assertEquals(403, status(assertThrows(ResponseStatusException.class, () -> session.prepare(prepareRequest("q-14", 5, 2, plan(5))))));
+        assertTrue(engine.prepares.isEmpty());
+    }
+
     @Test
     void dataChangedSincePublishingIsRefusedBeforeTheEngineIsCalled() throws Exception {
         data.values.put(TABLE + "/" + METRIC, BigInteger.valueOf(101));
         var refused = assertThrows(PublicationService.NotPublishedDataException.class,
-                () -> session.prepare(prepareRequest("q-3", 3, 2, "malicious-shamir")));
+                () -> session.prepare(prepareRequest("q-3", 3, 2)));
         assertEquals(PublicationService.Verdict.CHANGED, refused.verdict());
         assertTrue(engine.prepares.isEmpty());
     }
 
     @Test
     void tamperedCertificateOrRunManifestIsRefused() throws Exception {
-        session.prepare(prepareRequest("q-4", 3, 2, "malicious-shamir"));
+        session.prepare(prepareRequest("q-4", 3, 2));
         Map<Integer, String> swapped = certs(3);
         swapped.put(1, "CERT-saldirgan");
         assertEquals(403, status(assertThrows(ResponseStatusException.class,
                 () -> session.run(runRequest("q-4", "malicious-shamir", 2, swapped, 14000)))));
 
-        session.prepare(prepareRequest("q-5", 3, 2, "malicious-shamir"));
+        session.prepare(prepareRequest("q-5", 3, 2));
         // Koordinatör başka bir portu imzalamış: istekteki port imzalı bildirimle uyuşmaz
         assertEquals(403, status(assertThrows(ResponseStatusException.class,
                 () -> session.run(runRequest("q-5", "malicious-shamir", 2, certs(3), 15000)))));
@@ -252,7 +358,7 @@ class MpcPartySessionTest {
         engine.duringPrepare = p -> session.abort(new AgentEngineAbortRequest("q-6", abort, signature));
 
         assertEquals(409, status(assertThrows(ResponseStatusException.class,
-                () -> session.prepare(prepareRequest("q-6", 3, 2, "malicious-shamir")))));
+                () -> session.prepare(prepareRequest("q-6", 3, 2)))));
         assertEquals(List.of("q-6", "q-6"), engine.aborts, "iptal ve hazırlık sonu motordaki işi ayrı ayrı bırakır");
         assertEquals(409, status(assertThrows(ResponseStatusException.class,
                 () -> session.run(runRequest("q-6", "malicious-shamir", 2, certs(3), 14000)))));
@@ -261,7 +367,7 @@ class MpcPartySessionTest {
 
     @Test
     void runAfterAbortIsRefusedAndRunWithoutPrepareFails() throws Exception {
-        session.prepare(prepareRequest("q-7", 3, 2, "malicious-shamir"));
+        session.prepare(prepareRequest("q-7", 3, 2));
         String abort = "abort1|q-7|" + (Instant.now().getEpochSecond() + 120);
         Map<String, Object> aborted = session.abort(new AgentEngineAbortRequest("q-7", abort, sign(abort)));
         assertEquals(true, aborted.get("sessionRemoved"));

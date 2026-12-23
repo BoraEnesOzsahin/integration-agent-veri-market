@@ -43,7 +43,7 @@ class SignedStatementsVectorsTest {
 
     @Test
     void readsJobManifests() {
-        for (String name : List.of("job", "jobRing")) {
+        for (String name : List.of("job", "jobRing", "jobLocal")) {
             JsonNode e = ex(name);
             SignedStatements.Job job = SignedStatements.parseJob(canonical(name));
             assertEquals(e.path("jobId").asText(), job.jobId());
@@ -66,21 +66,11 @@ class SignedStatementsVectorsTest {
     }
 
     @Test
-    void rebuildsRunAndPipeAndReadsAbort() {
+    void rebuildsRunAndReadsAbort() {
         JsonNode r = ex("run");
         assertEquals(canonical("run"), SignedStatements.run(r.path("jobId").asText(), r.path("engineProtocol").asText(),
                 r.path("reconstructionThreshold").asInt(), r.path("basePort").asInt(), r.path("consumerPublicKey").asText(),
                 intMap(r.path("certs"))));
-        JsonNode p = ex("pipe");
-        assertEquals(p.path("deadline").asLong(), SignedStatements.pipeDeadline(canonical("pipe")));
-        List<String> own = new java.util.ArrayList<>();
-        p.path("commitments").get(0).forEach(v -> own.add(v.asText()));
-        String field = SignedStatements.pipeCommitments(canonical("pipe"));
-        assertEquals(List.of(own), SignedStatements.parseCommitments(field, 1, own.size()));
-        assertEquals(canonical("pipe"), SignedStatements.pipe(p.path("jobId").asText(), p.path("deadline").asLong(),
-                p.path("consumerPublicKey").asText(), p.path("datasetName").asText(), p.path("targetMetric").asText(),
-                p.path("denominatorMetric").asText(), p.path("operation").asText(), p.path("outputMode").asText(),
-                p.path("comparator").asText(), p.path("thresholdValue").asText(), field));
         JsonNode a = ex("abort");
         assertEquals(a.path("validUntil").asLong(), SignedStatements.parseAbort(canonical("abort"), a.path("jobId").asText()));
         assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseAbort(canonical("abort"), "q-other"));
@@ -90,16 +80,29 @@ class SignedStatementsVectorsTest {
     void signsAttestationsAndProofPackages() {
         JsonNode a = ex("attestation");
         assertEquals(canonical("attestation"), SignedStatements.attestation(a.path("institution").asText(), a.path("jobId").asText(),
-                a.path("partyId").asInt(), a.path("parties").asInt(), a.path("reconstructionThreshold").asInt(), a.path("protocol").asText(),
-                a.path("datasetName").asText(), a.path("targetMetric").asText(), a.path("denominatorMetric").asText(),
-                a.path("operation").asText(), a.path("outputMode").asText(), a.path("comparator").asText(), a.path("thresholdValue").asText(),
-                a.path("compareValue").asText(), a.path("semanticsVersion").asText(), a.path("consumerPublicKey").asText(),
+                a.path("partyId").asInt(), a.path("planHash").asText(), a.path("consumerPublicKey").asText(),
                 a.path("encryptedMask").asText(), a.path("maskedResult").asText(), a.path("inputCheck").asText()));
+        assertEquals(V.path("statements").path("plan").path("planHash").asText(), a.path("planHash").asText());
         assertEquals(V.path("inputCheck").path("value").asText(), SignedStatements.inputCheck(V.path("inputCheck").path("field").asText()));
         assertEquals("", SignedStatements.inputCheck(""));
         JsonNode z = ex("zkpProof");
         assertEquals(canonical("zkpProof"), SignedStatements.zkpProof(z.path("institution").asText(), z.path("jobId").asText(),
                 z.path("proofPackage").asText()));
+    }
+
+    @Test
+    void readsPlansAndHashesTheirStatement() {
+        for (String name : List.of("plan", "planRing", "planLocal")) {
+            JsonNode s = V.path("statements").path(name);
+            JsonNode e = s.path("example");
+            SignedStatements.Plan plan = SignedStatements.parsePlan(s.path("canonical").asText());
+            assertEquals(new SignedStatements.Plan(e.path("semanticsVersion").asText(), e.path("protocol").asText(), e.path("parties").asInt(),
+                    e.path("reconstructionThreshold").asInt(), e.path("inputCheck").asBoolean(), e.path("datasetName").asText(),
+                    e.path("targetMetric").asText(), e.path("denominatorMetric").asText(), e.path("operation").asText(),
+                    e.path("outputMode").asText(), e.path("comparator").asText(), e.path("thresholdValue").asText(),
+                    e.path("compareValue").asText()), plan, name);
+            assertEquals(s.path("planHash").asText(), SignedStatements.sha256Hex(s.path("canonical").asText()), name);
+        }
     }
 
     @Test
@@ -110,11 +113,11 @@ class SignedStatementsVectorsTest {
             switch (statement) {
                 case "job" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseJob(text), r.toString());
                 case "abort" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.parseAbort(text, "q-1f2e"), r.toString());
-                case "pipe" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipeDeadline(text), r.toString());
+                case "plan" -> assertThrows(IllegalArgumentException.class, () -> SignedStatements.parsePlan(text), r.toString());
                 default -> { } // tarayıcının okuduğu bildirimler JS testinde
             }
         }
-        assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipeDeadline(canonical("run")));
-        assertThrows(IllegalArgumentException.class, () -> SignedStatements.pipe("q", 1, "k", "kar|analizi", "m", "", "SUM", "VALUE", "", "", "1=1"));
+        assertThrows(IllegalArgumentException.class, () -> SignedStatements.parsePlan(canonical("job")));
+        assertThrows(IllegalArgumentException.class, () -> SignedStatements.run("q|1", "semi2k", 2, 1, "k", Map.of(1, "c")));
     }
 }

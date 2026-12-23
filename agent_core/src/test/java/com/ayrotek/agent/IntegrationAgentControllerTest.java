@@ -61,12 +61,12 @@ class IntegrationAgentControllerTest {
     @Test
     void unsignedQueriesAreRejected() throws Exception {
         String query = """
-                {"jobId":"j1","consumerPublicKey":"k","datasetName":"t","targetMetric":"m","operation":"SUM","outputMode":"VALUE"}
+                {"init":{"jobId":"j1","partyId":1,"plan":"plan1|qs2|LOCAL_SINGLE_NODE|1|1|0|t|m||SUM|VALUE|||"}}
                 """;
-        mockMvc.perform(post("/api/v1/agent/pipeline/process-request").contentType(MediaType.APPLICATION_JSON).content(query))
+        mockMvc.perform(post("/api/v1/agent/mpc/engine/prepare").contentType(MediaType.APPLICATION_JSON).content(query))
                 .andExpect(status().isForbidden());
         String prepare = """
-                {"protocol":"semi2k","init":{"jobId":"j2","partyId":1,"threshold":2,"totalParties":2,"datasetName":"t","targetMetric":"m"}}
+                {"init":{"jobId":"j2","partyId":1,"plan":"plan1|qs2|MPC_SEMI2K|2|2|0|t|m||SUM|VALUE|||"}}
                 """;
         mockMvc.perform(post("/api/v1/agent/mpc/engine/prepare").contentType(MediaType.APPLICATION_JSON).content(prepare))
                 .andExpect(status().isForbidden());
@@ -75,7 +75,8 @@ class IntegrationAgentControllerTest {
     @Test
     void removedEndpointsAreGone() throws Exception {
         for (String path : new String[]{"/mpc/compute-and-encrypt-share", "/mpc/init-and-split", "/mpc/receive-share",
-                "/mpc/receive-encrypted-share", "/mpc/aggregate-and-encrypt", "/zkp/generate-proof", "/chamber/mint-custom"}) {
+                "/mpc/receive-encrypted-share", "/mpc/aggregate-and-encrypt", "/zkp/generate-proof", "/chamber/mint-custom",
+                "/pipeline/process-request"}) {
             mockMvc.perform(post("/api/v1/agent" + path).contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isNotFound());
         }
